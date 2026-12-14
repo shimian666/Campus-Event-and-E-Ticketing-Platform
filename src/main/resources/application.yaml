@@ -3,14 +3,17 @@ spring:
     name: event
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
-    url: "jdbc:mysql://localhost:3306/campus_event?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai"
+    # createDatabaseIfNotExist：本地首次启动免手工 CREATE DATABASE（库名 campus_event）
+    url: "jdbc:mysql://localhost:3306/campus_event?createDatabaseIfNotExist=true&useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai"
     username: ${DB_USER:root}
     password: ${DB_PASSWORD:}
-  # 启动执行建表脚本；schema.sql 内全部使用 CREATE TABLE IF NOT EXISTS，可反复执行（文档 18.3）
+  # 启动执行建表脚本；统一使用 sql/schema.sql（文档 1.4 指定的 13 张表真源），
+  # 全部 CREATE TABLE IF NOT EXISTS，可反复执行（文档 18.3）
   sql:
     init:
       mode: always
-      schema-locations: classpath:db/schema.sql
+      encoding: UTF-8
+      schema-locations: classpath:sql/schema.sql
 
 mybatis-plus:
   configuration:
@@ -33,8 +36,19 @@ server:
 # 业务口径配置（文档 18.3）：一律放在配置里，不硬编码在代码中
 order:
   expire-minutes: 15
+  # 开场前 N 小时停止取消报名（文档 9.7 可取消判定）
+  cancel-before-start-hours: 2
 checkin:
   early-minutes: 60
+
+# M9 开场提醒定时任务（文档 12.5 / 附录 D：每天 09:00 扫 24 小时内开场的报名）
+# enabled=false 可整体关掉，本地演示想手工触发时不至于被定时器抢先发掉
+notice:
+  remind-task:
+    enabled: true
+    cron: "0 0 9 * * ?"
+    window-hours: 24
+    batch-size: 200
 
 # 鉴权接缝：正式环境必须为 false，只有本地 dev profile 才允许用请求头模拟登录。
 # M1 的 JwtAuthenticationFilter 接入后，把 CurrentUser 里的读取逻辑换成 SecurityContext 即可。

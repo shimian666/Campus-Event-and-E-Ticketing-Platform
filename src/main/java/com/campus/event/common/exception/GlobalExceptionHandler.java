@@ -30,6 +30,18 @@ public class GlobalExceptionHandler {
     }
 
     /**
+     * 带 payload 的业务异常（如 60002 重复下单要回已有订单的 id 与过期时间）。
+     * <p>
+     * 必须单独声明：本类是 {@link BizException} 的子类，Spring 按「最具体类型优先」匹配，
+     * 有这一条才会走这里；否则 data 会被 {@link #handleBiz} 丢掉。
+     */
+    @ExceptionHandler(BizDataException.class)
+    public Result<Object> handleBizData(BizDataException e) {
+        log.warn("业务异常(带数据) code={} message={}", e.getCode(), e.getMessage());
+        return Result.fail(e.getCode(), e.getMessage(), e.getData());
+    }
+
+    /**
      * DTO 校验失败：data 返回字段级错误列表 [{field, message}]（文档 3.2.1）。
      */
     @ExceptionHandler(MethodArgumentNotValidException.class)

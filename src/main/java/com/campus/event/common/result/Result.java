@@ -38,6 +38,15 @@ public class Result<T> {
         return new Result<>(code, message, data);
     }
 
+    /**
+     * 业务码与文案都由业务层决定的接口用（如核验扫码：成功时 message 是「核验成功，请入场」，
+     * 失败时 code=70002 但 data 里必须带 result）。与 fail 对称，避免在两个分支之间
+     * 各写一次构造逻辑。
+     */
+    public static <T> Result<T> of(int code, String message, T data) {
+        return new Result<>(code, message, data);
+    }
+
     public boolean isSuccess() {
         return code == SUCCESS_CODE;
     }

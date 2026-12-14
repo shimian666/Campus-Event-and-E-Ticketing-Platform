@@ -7,7 +7,12 @@ import lombok.Getter;
 /**
  * 通知类型（文档附录 C：notice.type）。
  * <p>
- * 只允许这四种，前端做映射表；不接受数字编码（文档 3.7 数据格式约定）。
+ * 前端按 name() 做映射表；不接受数字编码（文档 3.7 数据格式约定）。
+ * <p>
+ * <b>与文档的一处偏差</b>：附录 C 只列了四种，这里多了 {@link #ORDER_EXPIRED}。
+ * 原因：M7 的超时关单会把用户已经「占住」的票释放掉，只静默改状态的话，
+ * 用户回来只看到一条失效订单而没有任何解释。补一个类型是**新增取值**，
+ * 对既有四种的语义与存量数据零影响，前端映射表补一行即可。
  */
 @Getter
 public enum NoticeType {
@@ -19,7 +24,9 @@ public enum NoticeType {
     /** 定时任务：开场前 24 小时 */
     EVENT_REMINDER("开场提醒"),
     /** 退款完成 */
-    REFUND("退款");
+    REFUND("退款"),
+    /** M7 定时任务：订单超时未支付被关闭 */
+    ORDER_EXPIRED("订单超时");
 
     private final String label;
 

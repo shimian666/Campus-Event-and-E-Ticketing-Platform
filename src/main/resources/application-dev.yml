@@ -5,6 +5,12 @@
 #   X-User-Role: PARTICIPANT | ORGANIZER | CHECKER | ADMIN
 # 一旦 M1 的 JwtAuthenticationFilter 落地，本文件里的开关即失效（CurrentUser 改读 SecurityContext），
 # 不要把它带进测试环境或演示环境。
+# 本机 MySQL 账号：仅 dev profile 生效，正式/演示环境请用环境变量 DB_USER / DB_PASSWORD 覆盖
+spring:
+  datasource:
+    username: ${DB_USER:root}
+    password: ${DB_PASSWORD:123456}
+
 app:
   auth:
     dev-fallback: true

@@ -45,7 +45,8 @@ class NoticeMapperH2Test {
         UnpooledDataSource dataSource = new UnpooledDataSource("org.h2.Driver",
                 "jdbc:h2:mem:notice_test;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1", "sa", "");
 
-        // H2 版本的建表语句：只省略 MySQL 专有的 ENGINE / CHARSET / 列级 COMMENT，列与约束与 schema.sql 一致
+        // H2 版本的建表语句：只省略 MySQL 专有的 ENGINE / CHARSET / 列级 COMMENT，
+        // 列名、类型、可空性与 sql/schema.sql 中的 notice 表保持一致
         try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
             statement.execute("DROP ALL OBJECTS");
             statement.execute("""
@@ -53,9 +54,9 @@ class NoticeMapperH2Test {
                       id BIGINT AUTO_INCREMENT PRIMARY KEY,
                       user_id BIGINT NULL,
                       event_id BIGINT NULL,
-                      type VARCHAR(32) NOT NULL,
-                      title VARCHAR(100) NOT NULL,
-                      content VARCHAR(500) NOT NULL,
+                      type VARCHAR(24) NOT NULL,
+                      title VARCHAR(200) NOT NULL,
+                      content VARCHAR(1000) NULL,
                       read_flag TINYINT NOT NULL DEFAULT 0,
                       created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
                     )

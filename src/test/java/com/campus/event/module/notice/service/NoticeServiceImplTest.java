@@ -5,9 +5,11 @@ import com.campus.event.common.exception.ErrorCode;
 import com.campus.event.common.result.PageResult;
 import com.campus.event.module.notice.dto.BroadcastNoticeReq;
 import com.campus.event.module.notice.dto.NoticeQueryReq;
+import com.campus.event.module.notice.dto.ReminderTargetRow;
 import com.campus.event.module.notice.entity.Notice;
 import com.campus.event.module.notice.enums.NoticeType;
 import com.campus.event.module.notice.mapper.NoticeMapper;
+import com.campus.event.module.notice.mapper.ReminderScanMapper;
 import com.campus.event.module.notice.service.impl.NoticeServiceImpl;
 import com.campus.event.module.notice.vo.NoticeVO;
 import org.junit.jupiter.api.DisplayName;
@@ -32,6 +34,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -45,6 +48,9 @@ class NoticeServiceImplTest {
 
     @Mock
     private NoticeMapper noticeMapper;
+
+    @Mock
+    private ReminderScanMapper reminderScanMapper;
 
     @InjectMocks
     private NoticeServiceImpl noticeService;
@@ -139,5 +145,90 @@ class NoticeServiceImplTest {
         assertEquals(0, saved.getReadFlag());
         assertEquals(902L, id);
         assertTrue(saved.getTitle().length() <= 100);
+    }
+
+    // ===================== M9 开场提醒（定时任务） =====================
+
+    @Test
+    @DisplayName("开场提醒：没有候选时返回 0，一条通知都不写")
+    void sendUpcomingReminders_empty() {
+        when(reminderScanMapper.selectPendingReminders(any(), any(), anyInt(), anyInt()))
+                .thenReturn(List.of());
+
+        assertEquals(0, noticeService.sendUpcomingReminders());
+        verify(noticeMapper, never()).insert(any(Notice.class));
+    }
+
+    @Test
+    @DisplayName("开场提醒：逐条写入，标题带场次名与开场时间，类型固定 EVENT_REMINDER")
+    void sendUpcomingReminders_writesEachTarget() {
+        when(reminderScanMapper.selectPendingReminders(any(), any(), anyInt(), anyInt()))
+                .thenReturn(List.of(
+                        target(4L, "第一场 19:00"),
+                        target(15L, "第一场 19:00")));
+
+        assertEquals(2, noticeService.sendUpcomingReminders());
+
+        ArgumentCaptor<Notice> captor = ArgumentCaptor.forClass(Notice.class);
+        verify(noticeMapper, times(2)).insert(captor.capture());
+        Notice saved = captor.getAllValues().get(0);
+        assertEquals("EVENT_REMINDER", saved.getType());
+        assertEquals(4L, saved.getUserId());
+        assertEquals(21L, saved.getEventId());
+        assertEquals(0, saved.getReadFlag());
+        // 「XX」第一场 19:00 将于 12月20日 19:00 开始
+        assertEquals("「人工智能前沿讲座」第一场 19:00 将于 12月20日 19:00 开始", saved.getTitle());
+    }
+
+    @Test
+    @DisplayName("开场提醒：一条写失败不能中断后面的报名")
+    void sendUpcomingReminders_continuesAfterFailure() {
+        when(reminderScanMapper.selectPendingReminders(any(), any(), anyInt(), anyInt()))
+                .thenReturn(List.of(target(4L, "第一场 19:00"), target(15L, "第一场 19:00")));
+        when(noticeMapper.insert(any(Notice.class)))
+                .thenThrow(new RuntimeException("db down"))
+                .thenReturn(1);
+
+        // 返回的是「尝试发送」的条数：第一条失败被 send 吞掉，第二条照发
+        assertEquals(2, noticeService.sendUpcomingReminders());
+        verify(noticeMapper, times(2)).insert(any(Notice.class));
+    }
+
+    @Test
+    @DisplayName("开场提醒：没有场次名时标题不出现多余空格")
+    void sendEventReminder_withoutSessionTitle() {
+        noticeService.sendEventReminder(4L, 21L, "人工智能前沿讲座", null, "12月20日 19:00");
+
+        ArgumentCaptor<Notice> captor = ArgumentCaptor.forClass(Notice.class);
+        verify(noticeMapper).insert(captor.capture());
+        assertEquals("「人工智能前沿讲座」将于 12月20日 19:00 开始", captor.getValue().getTitle());
+    }
+
+    // ===================== M7 超时关单通知 =====================
+
+    @Test
+    @DisplayName("关单通知：类型 ORDER_EXPIRED，正文带订单号")
+    void sendOrderExpired_typeAndContent() {
+        noticeService.sendOrderExpired(4L, 21L, "ORD20261214001");
+
+        ArgumentCaptor<Notice> captor = ArgumentCaptor.forClass(Notice.class);
+        verify(noticeMapper).insert(captor.capture());
+        Notice saved = captor.getValue();
+        assertEquals("ORDER_EXPIRED", saved.getType());
+        assertEquals("订单已超时关闭", saved.getTitle());
+        assertTrue(saved.getContent().contains("ORD20261214001"));
+        assertEquals(4L, saved.getUserId());
+    }
+
+    /** 构造一条扫描结果：活动固定、开场 2026-12-20 19:00 */
+    private static ReminderTargetRow target(Long userId, String sessionTitle) {
+        ReminderTargetRow row = new ReminderTargetRow();
+        row.setRegistrationId(200L + userId);
+        row.setUserId(userId);
+        row.setEventId(21L);
+        row.setEventTitle("人工智能前沿讲座");
+        row.setSessionTitle(sessionTitle);
+        row.setStartTime(LocalDateTime.of(2026, 12, 20, 19, 0));
+        return row;
     }
 }

@@ -6,17 +6,22 @@ import com.campus.event.common.result.PageResult;
 import com.campus.event.module.notice.convert.NoticeConverter;
 import com.campus.event.module.notice.dto.BroadcastNoticeReq;
 import com.campus.event.module.notice.dto.NoticeQueryReq;
+import com.campus.event.module.notice.dto.ReminderTargetRow;
 import com.campus.event.module.notice.entity.Notice;
 import com.campus.event.module.notice.enums.NoticeType;
 import com.campus.event.module.notice.mapper.NoticeMapper;
+import com.campus.event.module.notice.mapper.ReminderScanMapper;
 import com.campus.event.module.notice.service.NoticeService;
 import com.campus.event.module.notice.vo.NoticeVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 
 /**
@@ -34,12 +39,23 @@ public class NoticeServiceImpl implements NoticeService {
     private static final int DEFAULT_PAGE = 1;
     private static final int DEFAULT_SIZE = 10;
     private static final int MAX_SIZE = 100;
-    /** 与 notice.title 列长度一致 */
-    private static final int TITLE_MAX = 100;
-    /** 与 notice.content 列长度一致 */
-    private static final int CONTENT_MAX = 500;
+    /** 与 notice.title 列长度一致（sql/schema.sql：VARCHAR(200)） */
+    private static final int TITLE_MAX = 200;
+    /** 与 notice.content 列长度一致（sql/schema.sql：VARCHAR(1000)） */
+    private static final int CONTENT_MAX = 1000;
+    /** 提醒文案里的时间格式：文档 12.5 示例是「明天 19:00」，这里用绝对日期，跨天不会说错 */
+    private static final DateTimeFormatter REMIND_TIME = DateTimeFormatter.ofPattern("M月d日 HH:mm");
 
     private final NoticeMapper noticeMapper;
+    private final ReminderScanMapper reminderScanMapper;
+
+    /** 提前多少小时提醒（文档 12.5：开场前 24 小时） */
+    @Value("${notice.remind-task.window-hours:24}")
+    private int remindWindowHours = 24;
+
+    /** 单轮最多发多少条：一天只有一次机会，给足上限，但仍要防止异常数据把一次任务拖成分钟级 */
+    @Value("${notice.remind-task.batch-size:200}")
+    private int remindBatchSize = 200;
 
     @Override
     @Transactional(readOnly = true)
@@ -130,16 +146,45 @@ public class NoticeServiceImpl implements NoticeService {
     }
 
     @Override
+    public void sendOrderExpired(Long userId, Long eventId, String orderNo) {
+        send(userId, eventId, NoticeType.ORDER_EXPIRED, "订单已超时关闭",
+                "订单 %s 超过支付时限已自动关闭，占用的名额与库存已释放，如仍需参加请重新下单。"
+                        .formatted(StringUtils.hasText(orderNo) ? orderNo : "—"));
+    }
+
+    @Override
     public void sendEventChanged(Long userId, Long eventId, String eventTitle, String reason) {
         send(userId, eventId, NoticeType.EVENT_CHANGED, "「%s」有变更".formatted(nullSafe(eventTitle)),
                 nullSafe(reason));
     }
 
     @Override
-    public void sendEventReminder(Long userId, Long eventId, String eventTitle, String startTime) {
-        send(userId, eventId, NoticeType.EVENT_REMINDER,
-                "「%s」将于 %s 开始".formatted(nullSafe(eventTitle), nullSafe(startTime)),
+    public void sendEventReminder(Long userId, Long eventId, String eventTitle,
+                                  String sessionTitle, String startTime) {
+        // 场次名带上更清楚（「人工智能前沿讲座」第一场 19:00），单场活动则不显示
+        String title = StringUtils.hasText(sessionTitle)
+                ? "「%s」%s 将于 %s 开始".formatted(nullSafe(eventTitle), sessionTitle, nullSafe(startTime))
+                : "「%s」将于 %s 开始".formatted(nullSafe(eventTitle), nullSafe(startTime));
+        send(userId, eventId, NoticeType.EVENT_REMINDER, title,
                 "请提前准备好电子票二维码，入场时出示。");
+    }
+
+    @Override
+    public int sendUpcomingReminders() {
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime until = now.plusHours(remindWindowHours);
+        List<ReminderTargetRow> targets = reminderScanMapper.selectPendingReminders(
+                now, until, remindWindowHours, remindBatchSize);
+        if (targets.isEmpty()) {
+            return 0;
+        }
+        // 刻意不加 @Transactional：每条通知独立提交，一条写失败不该把整批回滚
+        for (ReminderTargetRow target : targets) {
+            sendEventReminder(target.getUserId(), target.getEventId(), target.getEventTitle(),
+                    target.getSessionTitle(), REMIND_TIME.format(target.getStartTime()));
+        }
+        log.info("开场提醒发送完成：本轮 {} 条，窗口 {} 小时", targets.size(), remindWindowHours);
+        return targets.size();
     }
 
     // ============================ 内部工具 ============================

@@ -15,12 +15,12 @@ import lombok.Data;
 public class BroadcastNoticeReq {
 
     @NotBlank(message = "标题不能为空")
-    @Size(max = 100, message = "标题不能超过 100 个字符")
+    @Size(max = 200, message = "标题不能超过 200 个字符")
     @Schema(description = "标题", example = "系统维护通知", requiredMode = Schema.RequiredMode.REQUIRED)
     private String title;
 
     @NotBlank(message = "正文不能为空")
-    @Size(max = 500, message = "正文不能超过 500 个字符")
+    @Size(max = 1000, message = "正文不能超过 1000 个字符")
     @Schema(description = "正文", example = "平台将于今晚 23:00 至 24:00 维护，期间暂停报名。",
             requiredMode = Schema.RequiredMode.REQUIRED)
     private String content;

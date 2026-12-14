@@ -52,9 +52,21 @@ public interface NoticeService {
     /** M7：退款到账 */
     void sendRefund(Long userId, Long eventId, String amount);
 
+    /** M7 定时任务：订单超时被关闭（库存与名额已释放） */
+    void sendOrderExpired(Long userId, Long eventId, String orderNo);
+
     /** M3：活动取消 / 场次改期 */
     void sendEventChanged(Long userId, Long eventId, String eventTitle, String reason);
 
-    /** M9 定时任务：开场提醒 */
-    void sendEventReminder(Long userId, Long eventId, String eventTitle, String startTime);
+    /** M9 定时任务：开场提醒；sessionTitle 可空（活动只有一个场次时不必显示） */
+    void sendEventReminder(Long userId, Long eventId, String eventTitle, String sessionTitle, String startTime);
+
+    /**
+     * M9 定时任务：扫描并批量发送开场提醒，返回本轮发出的条数。
+     * <p>
+     * 把「扫描 + 逐条发送」放在 Service 而不是 Task 里，是因为 Task 层不该碰 SQL
+     * （文档 3.5：task 只调 service）。发送本身走 {@link #send}，通知写失败只记日志，
+     * 因此返回的条数是「尝试发送」的条数，不代表全部落库成功。
+     */
+    int sendUpcomingReminders();
 }

@@ -53,7 +53,13 @@
             <artifactId>mybatis-plus-spring-boot4-starter</artifactId>
             <version>3.5.19</version>
         </dependency>
-
+        <!-- 电子票二维码：文档 9.4.5 要求 ZXing 生成 PNG（core 足够，自己写 PNG，
+             不引 javase 的 MatrixToImageWriter，少一个传递依赖） -->
+        <dependency>
+            <groupId>com.google.zxing</groupId>
+            <artifactId>core</artifactId>
+            <version>3.5.3</version>
+        </dependency>
         <!-- 接口文档：文档 3.9 要求 Springdoc OpenAPI，3.x 才适配 Boot 4 -->
         <dependency>
             <groupId>org.springdoc</groupId>
