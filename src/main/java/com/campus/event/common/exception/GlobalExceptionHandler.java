@@ -16,6 +16,8 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.NoHandlerFoundException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
@@ -87,6 +89,27 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(MissingServletRequestParameterException.class)
     public ResponseEntity<Result<Void>> handleMissingParam(MissingServletRequestParameterException e) {
         return body(ErrorCode.PARAM_INVALID);
+    }
+
+    /**
+     * 上传超过 multipart 上限。这一条抛在进入 Controller 之前（容器解析多部分表单时），
+     * 不接住就会落到 90001，前端只能提示「服务器开小差」，看不出是文件太大。
+     * 文档 TC-59 要求明确说明原因。
+     */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<Result<Void>> handleUploadTooLarge(MaxUploadSizeExceededException e) {
+        log.info("上传文件超过限制：{}", e.getMessage());
+        return ResponseEntity.status(ErrorCode.PARAM_INVALID.getHttpStatus())
+                .body(Result.fail(ErrorCode.PARAM_INVALID, "文件超过 5MB，请压缩后再试"));
+    }
+
+    /**
+     * 多部分请求缺少文件字段（表单里没有 file 这一项）。
+     */
+    @ExceptionHandler(MissingServletRequestPartException.class)
+    public ResponseEntity<Result<Void>> handleMissingPart(MissingServletRequestPartException e) {
+        return ResponseEntity.status(ErrorCode.PARAM_INVALID.getHttpStatus())
+                .body(Result.fail(ErrorCode.PARAM_INVALID, "缺少必填的表单字段：" + e.getRequestPartName()));
     }
 
     /**

@@ -12,6 +12,11 @@ spring:
       mode: always
       schema-locations: classpath:sql/schema.sql
       encoding: UTF-8
+  servlet:
+    multipart:
+      # 文档 3.8 / 18.3：单文件 5MB，整个请求 10MB（留出多部分表单开销）
+      max-file-size: 5MB
+      max-request-size: 10MB
 
 mybatis-plus:
   # 与 resources/mapper/{模块}/{Mapper}.xml 的目录约定对应
@@ -35,3 +40,11 @@ jwt:
   secret: ${JWT_SECRET:campus-event-local-dev-secret-0123456789}
   # 24 小时，与文档 3.4.1 的 exp 一致
   expire-seconds: 86400
+
+app:
+  upload:
+    # 图片落盘根目录，实际文件在 {dir}/{yyyyMM}/{uuid}.{ext}；
+    # 文档 3.8 写的 /data/upload 是服务器上的数据盘，本机开发默认放项目下的 data/upload
+    dir: ${UPLOAD_DIR:./data/upload}
+    # 对外访问前缀，WebMvcConfig 把它映射到 dir，FileService 拼返回 URL 时用同一个值
+    url-prefix: /static
