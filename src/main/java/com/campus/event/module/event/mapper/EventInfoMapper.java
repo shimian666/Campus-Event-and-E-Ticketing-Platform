@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.campus.event.module.event.dto.EventQuery;
 import com.campus.event.module.event.entity.EventInfo;
 import com.campus.event.module.event.enums.EventStatus;
+import com.campus.event.module.event.vo.AgentEventSessionVO;
 import com.campus.event.module.event.vo.EventListItemVO;
 import com.campus.event.module.event.vo.EventSessionVO;
 import com.campus.event.module.event.vo.EventSuggestVO;
@@ -43,6 +44,9 @@ public interface EventInfoMapper extends BaseMapper<EventInfo> {
     List<EventSessionVO> selectSessions(@Param("eventId") Long eventId, @Param("onlyOpen") boolean onlyOpen);
 
     List<EventTicketTypeVO> selectTicketTypes(@Param("eventId") Long eventId, @Param("onlyOpen") boolean onlyOpen);
+
+    /** 智能体检索用：一次取回多个活动的开放场次，按开始时间升序（文档 14.5.1） */
+    List<AgentEventSessionVO> selectAgentSessions(@Param("eventIds") List<Long> eventIds);
 
     MyRegistrationVO selectMyRegistration(@Param("userId") Long userId, @Param("eventId") Long eventId);
 

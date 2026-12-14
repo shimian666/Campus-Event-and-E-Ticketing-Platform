@@ -4,6 +4,9 @@ import com.campus.event.common.result.PageResult;
 import com.campus.event.module.registration.dto.EventRegistrationQuery;
 import com.campus.event.module.registration.dto.MyRegistrationQuery;
 import com.campus.event.module.registration.dto.RegistrationCreateRequest;
+import com.campus.event.module.registration.vo.AgentConflictVO;
+import com.campus.event.module.registration.vo.AgentMyRegistrationVO;
+import com.campus.event.module.registration.vo.AgentRegistrationPreviewVO;
 import com.campus.event.module.registration.vo.CancelResultVO;
 import com.campus.event.module.registration.vo.CheckinRecordVO;
 import com.campus.event.module.registration.vo.CheckinTicketVO;
@@ -14,6 +17,7 @@ import com.campus.event.module.registration.vo.RegistrationDetailVO;
 import com.campus.event.module.registration.vo.TicketVO;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -147,4 +151,34 @@ public interface RegistrationService {
      * 两个检票口并发扫同一张票时只有一个能返回 true。
      */
     boolean markCheckedIn(Long registrationId);
+
+    // ---------- 以下三个方法供 M11 智能体调用（文档 14.5.4、14.5.5） ----------
+
+    /**
+     * 报名预览：只做校验与取票面，不写库、不扣库存。
+     *
+     * <p>校验口径与 {@link #create} 一致：场次开放、票种可售、未重复报名、名额未满。
+     * 付费票与实名票在这里就被拒——智能体不代付，也拿不到实名信息。
+     *
+     * @throws com.campus.event.common.exception.BizException
+     *         20003 核验员角色、30005/30002/30007/30008 场次不可报、
+     *         40001/40002/40003/40004/40005/40007 票种不可售、50001 已报名、10001 实名票
+     */
+    AgentRegistrationPreviewVO previewRegister(Long sessionId, Long ticketTypeId);
+
+    /**
+     * 本人有效报名清单（REGISTERED / CHECKED_IN），可限定场次开始日期，最多 50 条。
+     *
+     * <p>返回时已标好清单内部的时间冲突，模型不需要自己做区间比较。
+     *
+     * @throws com.campus.event.common.exception.BizException 10001 日期格式非法
+     */
+    AgentMyRegistrationVO listMine(String dateFrom, String dateTo);
+
+    /**
+     * 候选时间段是否与本人已有报名冲突。无冲突返回 null。
+     *
+     * <p>判定放在后端：模型自己比较区间容易算错，也没法在确认摘要里给出确定结论。
+     */
+    AgentConflictVO checkConflict(LocalDateTime start, LocalDateTime end);
 }

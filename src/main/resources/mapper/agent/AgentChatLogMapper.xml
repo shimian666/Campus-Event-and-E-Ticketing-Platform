@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.campus.event.module.agent.mapper.AgentChatLogMapper">
+
+    <!--
+      最近 N 轮：先按 id 倒序取 N 条，再翻回正序交给模型。
+      用 id 而不是 created_at 排序：同一秒内的多轮对话 created_at 会相同，顺序会乱。
+    -->
+    <select id="selectRecent" resultType="com.campus.event.module.agent.entity.AgentChatLog">
+        SELECT *
+          FROM (SELECT id, user_id, session_id, question, answer, tool_calls, latency_ms, created_at
+                  FROM ai_chat_log
+                 WHERE user_id = #{userId}
+                   AND session_id = #{sessionId}
+                 ORDER BY id DESC
+                 LIMIT #{limit}) recent
+         ORDER BY id
+    </select>
+
+    <delete id="deleteBySession">
+        DELETE
+          FROM ai_chat_log
+         WHERE user_id = #{userId}
+           AND session_id = #{sessionId}
+    </delete>
+
+</mapper>

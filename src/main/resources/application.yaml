@@ -17,6 +17,19 @@ spring:
       # 文档 3.8 / 18.3：单文件 5MB，整个请求 10MB（留出多部分表单开销）
       max-file-size: 5MB
       max-request-size: 10MB
+  ai:
+    # M11 智能体（文档 14.1、18.3）。API Key 只从环境变量来，不进仓库（S2）
+    deepseek:
+      api-key: ${DEEPSEEK_API_KEY:}
+      base-url: https://api.deepseek.com
+      chat:
+        model: deepseek-chat
+        # 报名场景要的是稳定复述工具结果，不要发散：温度压到 0.2
+        temperature: 0.2
+        max-tokens: 1024
+        # 关闭思维链：工具调用场景不需要长推理，开了只会把每轮延迟从 2 秒拉到 10 秒
+        thinking:
+          type: disabled
 
 mybatis-plus:
   # 与 resources/mapper/{模块}/{Mapper}.xml 的目录约定对应
@@ -54,3 +67,10 @@ app:
     dir: ${UPLOAD_DIR:./data/upload}
     # 对外访问前缀，WebMvcConfig 把它映射到 dir，FileService 拼返回 URL 时用同一个值
     url-prefix: /static
+  agent:
+    # 待确认动作有效期（文档 14.6：5 分钟，过期返回 80003）
+    pending-ttl-seconds: 300
+    # 每轮带上的历史轮数上限，防止上下文与费用随会话无限增长
+    max-history-turns: 10
+    # 单轮工具调用次数上限（文档 14.2：最多 5 次）
+    max-tool-calls: 5

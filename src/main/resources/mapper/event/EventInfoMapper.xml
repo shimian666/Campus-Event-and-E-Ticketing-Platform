@@ -49,6 +49,28 @@
          ORDER BY ${orderBy}
     </select>
 
+    <!--
+      智能体检索的场次投影（文档 14.5.1 的 sessions 元素）。
+      只取 OPEN 场次：关闭场次报名必定 30007，给模型看只会诱导它推荐不能报的场次。
+      remaining 在 SQL 里算成非负，避免 booked 异常时出现 -3 张这种数字。
+    -->
+    <select id="selectAgentSessions" resultType="com.campus.event.module.event.vo.AgentEventSessionVO">
+        SELECT event_id,
+               id AS session_id,
+               title,
+               start_time,
+               end_time,
+               GREATEST(capacity - booked, 0) AS remaining
+          FROM event_session
+         WHERE event_id IN
+        <foreach collection="eventIds" item="eventId" open="(" separator="," close=")">
+            #{eventId}
+        </foreach>
+           AND deleted = 0
+           AND status = 'OPEN'
+         ORDER BY event_id, start_time
+    </select>
+
     <select id="selectOrganizer" resultType="com.campus.event.module.event.vo.OrganizerBriefVO">
         SELECT id, real_name, role
           FROM sys_user

@@ -19,6 +19,10 @@ import com.campus.event.module.registration.enums.RegistrationScope;
 import com.campus.event.module.registration.enums.RegistrationStatus;
 import com.campus.event.module.registration.mapper.RegistrationMapper;
 import com.campus.event.module.registration.service.RegistrationService;
+import com.campus.event.module.registration.vo.AgentConflictVO;
+import com.campus.event.module.registration.vo.AgentMyRegistrationVO;
+import com.campus.event.module.registration.vo.AgentRegistrationPreviewVO;
+import com.campus.event.module.registration.vo.AgentRegistrationVO;
 import com.campus.event.module.registration.vo.BookingContextVO;
 import com.campus.event.module.registration.vo.CancelResultVO;
 import com.campus.event.module.registration.vo.CheckinRecordVO;
@@ -33,6 +37,7 @@ import com.campus.event.module.session.enums.SessionStatus;
 import com.campus.event.module.ticket.enums.TicketTypeKind;
 import com.campus.event.module.ticket.service.TicketService;
 import com.campus.event.module.ticket.vo.TicketSnapshotVO;
+import com.campus.event.module.user.enums.UserRole;
 import com.campus.event.security.CurrentUser;
 import com.campus.event.security.LoginUser;
 import com.google.zxing.BarcodeFormat;
@@ -55,6 +60,7 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
@@ -431,6 +437,121 @@ public class RegistrationServiceImpl implements RegistrationService {
     @Transactional(rollbackFor = Exception.class)
     public boolean markCheckedIn(Long registrationId) {
         return registrationMapper.markCheckedIn(registrationId) > 0;
+    }
+
+    // ---------- 供 M11 智能体调用（文档 14.5.4、14.5.5） ----------
+
+    @Override
+    public AgentRegistrationPreviewVO previewRegister(Long sessionId, Long ticketTypeId) {
+        LoginUser user = CurrentUser.require();
+        if (user.role() == UserRole.CHECKER) {
+            // 核验员只负责扫码，报名会产生「自己给自己检票」的利益冲突（文档 2.3）
+            throw new BizException(ErrorCode.FORBIDDEN, "核验员账号不能报名");
+        }
+        if (sessionId == null || ticketTypeId == null) {
+            throw new BizException(ErrorCode.PARAM_INVALID, "sessionId 与 ticketTypeId 都不能为空");
+        }
+
+        BookingContextVO context = requireOpenContext(sessionId);
+        TicketSnapshotVO ticket = ticketService.requireBookable(ticketTypeId, sessionId);
+        if (ticket.type() == TicketTypeKind.PAID) {
+            throw BizException.withData(ErrorCode.TICKET_REQUIRES_PAYMENT, Map.of("orderPath", "/api/orders"));
+        }
+        if (ticket.type() == TicketTypeKind.REALNAME) {
+            // 智能体拿不到姓名与学号，也不应该代替用户填写实名信息
+            throw new BizException(ErrorCode.PARAM_INVALID, "实名票需要在活动详情页填写实名信息后报名");
+        }
+        if (registrationMapper.selectActiveByUserAndSession(user.id(), sessionId) != null) {
+            throw new BizException(ErrorCode.ALREADY_REGISTERED);
+        }
+
+        int remaining = nullSafe(context.getCapacity()) - nullSafe(context.getBooked());
+        if (remaining <= 0) {
+            throw new BizException(ErrorCode.SESSION_CLOSED, "该场次名额已满，请稍后重试");
+        }
+
+        AgentRegistrationPreviewVO vo = new AgentRegistrationPreviewVO();
+        vo.setEventId(context.getEventId());
+        vo.setEventTitle(context.getEventTitle());
+        vo.setSessionId(context.getSessionId());
+        vo.setSessionTitle(context.getSessionTitle());
+        vo.setStartTime(context.getStartTime());
+        vo.setVenueName(context.getVenueName());
+        vo.setTicketTypeId(ticket.id());
+        vo.setTicketTypeName(ticket.name());
+        vo.setTicketType(ticket.type().name());
+        vo.setAmount(ticket.price() == null ? BigDecimal.ZERO : ticket.price());
+        return vo;
+    }
+
+    @Override
+    public AgentMyRegistrationVO listMine(String dateFrom, String dateTo) {
+        Long userId = CurrentUser.id();
+        LocalDate from = parseAgentDate(dateFrom, "dateFrom");
+        LocalDate to = parseAgentDate(dateTo, "dateTo");
+        if (from != null && to != null && from.isAfter(to)) {
+            throw new BizException(ErrorCode.PARAM_INVALID, "dateFrom 不能晚于 dateTo");
+        }
+
+        List<AgentRegistrationVO> items = registrationMapper.selectMineForAgent(userId, from, to);
+        markConflicts(items);
+
+        AgentMyRegistrationVO vo = new AgentMyRegistrationVO();
+        vo.setCount(items.size());
+        vo.setItems(items);
+        return vo;
+    }
+
+    @Override
+    public AgentConflictVO checkConflict(LocalDateTime start, LocalDateTime end) {
+        if (start == null || end == null) {
+            throw new BizException(ErrorCode.PARAM_INVALID, "候选时间不能为空");
+        }
+        if (!start.isBefore(end)) {
+            throw new BizException(ErrorCode.PARAM_INVALID, "候选开始时间必须早于结束时间");
+        }
+        return registrationMapper.selectOverlap(CurrentUser.id(), start, end);
+    }
+
+    /**
+     * 清单内部的两两冲突标记。条数上限 50，平方级比较没有性能问题。
+     */
+    private void markConflicts(List<AgentRegistrationVO> items) {
+        for (int i = 0; i < items.size(); i++) {
+            for (int j = i + 1; j < items.size(); j++) {
+                AgentRegistrationVO a = items.get(i);
+                AgentRegistrationVO b = items.get(j);
+                if (overlaps(a, b)) {
+                    a.setConflict(true);
+                    b.setConflict(true);
+                    a.getConflictWith().add(b.getRegistrationId());
+                    b.getConflictWith().add(a.getRegistrationId());
+                }
+            }
+        }
+    }
+
+    private boolean overlaps(AgentRegistrationVO a, AgentRegistrationVO b) {
+        if (a.getStartTime() == null || a.getEndTime() == null
+                || b.getStartTime() == null || b.getEndTime() == null) {
+            return false;
+        }
+        return a.getStartTime().isBefore(b.getEndTime()) && b.getStartTime().isBefore(a.getEndTime());
+    }
+
+    private LocalDate parseAgentDate(String raw, String field) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(raw.trim());
+        } catch (DateTimeParseException e) {
+            throw new BizException(ErrorCode.PARAM_INVALID, field + " 必须是 yyyy-MM-dd 格式");
+        }
+    }
+
+    private int nullSafe(Integer value) {
+        return value == null ? 0 : value;
     }
 
     // ---------- 判定口径（文档 9.7） ----------

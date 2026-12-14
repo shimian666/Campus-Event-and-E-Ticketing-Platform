@@ -1,10 +1,13 @@
 package com.campus.event.module.event.service;
 
 import com.campus.event.common.result.PageResult;
+import com.campus.event.module.event.dto.AgentEventQuery;
 import com.campus.event.module.event.dto.EventCreateRequest;
 import com.campus.event.module.event.dto.EventQuery;
 import com.campus.event.module.event.dto.EventUpdateRequest;
 import com.campus.event.module.event.dto.OrganizerEventQuery;
+import com.campus.event.module.event.vo.AgentEventDetailVO;
+import com.campus.event.module.event.vo.AgentEventSearchVO;
 import com.campus.event.module.event.vo.EventCreatedVO;
 import com.campus.event.module.event.vo.EventDetailVO;
 import com.campus.event.module.event.vo.EventListItemVO;
@@ -84,4 +87,24 @@ public interface EventService {
      * 标题前缀联想，最多 10 条，只返回已发布活动。
      */
     List<EventSuggestVO> suggest(String keyword);
+
+    // ---------- 以下两个方法供 M11 智能体调用（文档 14.5.1、14.5.2） ----------
+
+    /**
+     * 按关键词、分类、日期范围检索已发布活动，最多 10 条。
+     *
+     * <p>强制 {@code status = PUBLISHED}：本方法不经过 Controller 的身份分流，
+     * 必须自己钉死口径，模型无法通过任何参数让草稿或已取消的活动出现（文档 14.5.1）。
+     *
+     * @throws com.campus.event.common.exception.BizException 10001 日期格式非法、范围超 90 天或分类不存在
+     */
+    AgentEventSearchVO searchForAgent(AgentEventQuery query);
+
+    /**
+     * 活动详情投影供模型使用：只含场次、票种余量与参与须知。
+     *
+     * <p>活动不存在或状态不是 PUBLISHED 时返回 {@code found=false} 而不是抛异常——
+     * 工具需要把「没有找到」如实交给模型（文档 14.5.2）。
+     */
+    AgentEventDetailVO getDetailForAgent(Long eventId);
 }

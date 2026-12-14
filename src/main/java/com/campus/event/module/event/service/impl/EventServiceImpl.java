@@ -10,6 +10,7 @@ import com.campus.event.common.result.PageResult;
 import com.campus.event.config.UploadProperties;
 import com.campus.event.module.audit.enums.AuditAction;
 import com.campus.event.module.audit.service.AuditService;
+import com.campus.event.module.event.dto.AgentEventQuery;
 import com.campus.event.module.event.dto.EventCreateRequest;
 import com.campus.event.module.event.dto.EventQuery;
 import com.campus.event.module.event.dto.EventUpdateRequest;
@@ -20,6 +21,12 @@ import com.campus.event.module.event.enums.EventSortField;
 import com.campus.event.module.event.enums.EventStatus;
 import com.campus.event.module.event.mapper.EventInfoMapper;
 import com.campus.event.module.event.service.EventService;
+import com.campus.event.module.event.vo.AgentEventDetailSessionVO;
+import com.campus.event.module.event.vo.AgentEventDetailVO;
+import com.campus.event.module.event.vo.AgentEventSearchVO;
+import com.campus.event.module.event.vo.AgentEventSessionVO;
+import com.campus.event.module.event.vo.AgentEventVO;
+import com.campus.event.module.event.vo.AgentTicketBriefVO;
 import com.campus.event.module.event.vo.EventCreatedVO;
 import com.campus.event.module.event.vo.EventDetailVO;
 import com.campus.event.module.event.vo.EventListItemVO;
@@ -32,7 +39,9 @@ import com.campus.event.security.LoginUser;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -60,6 +69,12 @@ public class EventServiceImpl implements EventService {
     private static final int SUGGEST_LIMIT = 10;
     private static final int TAGS_MAX_COUNT = 6;
     private static final int MAX_SPAN_DAYS = 30;
+
+    /** 智能体一次最多拿到 10 个活动：再多会挤占上下文，也会诱导模型做无意义的长列表（文档 14.5.1） */
+    private static final int AGENT_EVENT_LIMIT = 10;
+
+    /** 模型只允许查询未来 90 天，挡住「把年份算错成 2099」这类幻觉条件（文档 14.5.1） */
+    private static final int AGENT_MAX_FUTURE_DAYS = 90;
 
     private static final SortSpec DEFAULT_SORT = new SortSpec("e.start_time", true);
     private static final SortSpec DEFAULT_ORGANIZER_SORT = new SortSpec("e.created_at", false);
@@ -389,6 +404,181 @@ public class EventServiceImpl implements EventService {
             return List.of();
         }
         return eventInfoMapper.selectSuggest(kw, SUGGEST_LIMIT);
+    }
+
+    // ---------- 供 M11 智能体调用（文档 14.5.1、14.5.2） ----------
+
+    @Override
+    public AgentEventSearchVO searchForAgent(AgentEventQuery request) {
+        LocalDate from = parseAgentDate(request.getDateFrom(), "dateFrom");
+        LocalDate to = parseAgentDate(request.getDateTo(), "dateTo");
+        if (from != null && to != null && from.isAfter(to)) {
+            throw new BizException(ErrorCode.PARAM_INVALID, "dateFrom 不能晚于 dateTo");
+        }
+        if (to != null && to.isAfter(LocalDate.now().plusDays(AGENT_MAX_FUTURE_DAYS))) {
+            throw new BizException(ErrorCode.PARAM_INVALID,
+                    "只能查询未来 " + AGENT_MAX_FUTURE_DAYS + " 天内的活动");
+        }
+
+        EventQuery query = new EventQuery();
+        query.setKeyword(request.getKeyword());
+        query.setCategory(parseAgentCategory(request.getCategory()));
+        query.setStartDate(from);
+        query.setEndDate(to);
+        query.setStatus(EventStatus.PUBLISHED);
+        query.setPage(1);
+        query.setSize(AGENT_EVENT_LIMIT);
+        query.setSort("startTime,asc");
+
+        PageResult<EventListItemVO> page = page(query);
+        boolean onlyAvailable = Boolean.TRUE.equals(request.getOnlyAvailable());
+        List<EventListItemVO> records = onlyAvailable
+                ? page.getRecords().stream()
+                .filter(item -> item.getTotalAvailable() != null && item.getTotalAvailable() > 0)
+                .toList()
+                : page.getRecords();
+
+        Map<Long, List<AgentEventSessionVO>> sessionsByEvent = loadAgentSessions(records);
+
+        AgentEventSearchVO result = new AgentEventSearchVO();
+        result.setTotal((int) page.getTotal());
+        result.setEvents(records.stream().map(item -> {
+            AgentEventVO vo = new AgentEventVO();
+            vo.setEventId(item.getId());
+            vo.setTitle(item.getTitle());
+            vo.setCategory(item.getCategory() == null ? null : item.getCategory().name());
+            vo.setStartTime(item.getStartTime());
+            vo.setEndTime(item.getEndTime());
+            vo.setVenueName(item.getVenueName());
+            vo.setMinPrice(item.getMinPrice());
+            vo.setRemaining(item.getTotalAvailable());
+            vo.setSessions(sessionsByEvent.getOrDefault(item.getId(), List.of()));
+            return vo;
+        }).toList());
+        result.setTip(page.getTotal() > records.size()
+                ? "命中 " + page.getTotal() + " 个活动，只返回最近的 " + records.size()
+                + " 个，请提示用户缩小关键词、分类或日期范围"
+                : "如需查看详情或报名，请调用 getEventDetails 或 createRegistration");
+        return result;
+    }
+
+    @Override
+    public AgentEventDetailVO getDetailForAgent(Long eventId) {
+        if (eventId == null) {
+            throw new BizException(ErrorCode.PARAM_INVALID, "eventId 不能为空");
+        }
+
+        EventDetailVO detail;
+        try {
+            detail = detail(eventId);
+        } catch (BizException e) {
+            // 不存在、草稿、已取消：对模型只有一种说法——没有找到，不得凭记忆编造（B1）
+            return agentNotFound("活动不存在或未发布");
+        }
+        if (detail.getStatus() != EventStatus.PUBLISHED) {
+            return agentNotFound("活动不是在发布状态（当前 " + detail.getStatus() + "）");
+        }
+
+        AgentEventDetailVO vo = new AgentEventDetailVO();
+        vo.setFound(true);
+        vo.setEventId(detail.getId());
+        vo.setTitle(detail.getTitle());
+        vo.setCategory(detail.getCategory() == null ? null : detail.getCategory().name());
+        vo.setVenueName(detail.getVenueName());
+        vo.setSummary(detail.getSummary());
+        vo.setNotice(detail.getNotice());
+        vo.setStatus(detail.getStatus().name());
+        vo.setSessions(agentSessions(detail.getSessions()));
+        return vo;
+    }
+
+    /**
+     * 一次 IN 查询取齐这批活动的开放场次，避免 10 条活动发 10 次查询。
+     */
+    private Map<Long, List<AgentEventSessionVO>> loadAgentSessions(List<EventListItemVO> events) {
+        List<Long> eventIds = events.stream().map(EventListItemVO::getId).toList();
+        if (eventIds.isEmpty()) {
+            return Map.of();
+        }
+        return eventInfoMapper.selectAgentSessions(eventIds).stream()
+                .collect(Collectors.groupingBy(AgentEventSessionVO::getEventId,
+                        LinkedHashMap::new, Collectors.toList()));
+    }
+
+    private List<AgentEventDetailSessionVO> agentSessions(List<EventSessionVO> sessions) {
+        if (sessions == null) {
+            return List.of();
+        }
+        return sessions.stream()
+                .filter(s -> "OPEN".equals(s.getStatus()))
+                .map(s -> {
+                    AgentEventDetailSessionVO vo = new AgentEventDetailSessionVO();
+                    vo.setSessionId(s.getId());
+                    vo.setTitle(s.getTitle());
+                    vo.setStartTime(s.getStartTime());
+                    vo.setEndTime(s.getEndTime());
+                    vo.setRemaining(s.getRemaining());
+                    vo.setTicketTypes(s.getTicketTypes() == null
+                            ? List.of()
+                            : s.getTicketTypes().stream().map(this::toTicketBrief).toList());
+                    return vo;
+                })
+                .toList();
+    }
+
+    /**
+     * 可售判定三件事一起成立：状态 ON_SALE、有余量、当前时间在售卖窗口内。
+     * 只把结论给模型，不给窗口本身——窗口是运营细节，模型没有必要复述。
+     */
+    private AgentTicketBriefVO toTicketBrief(EventTicketTypeVO ticket) {
+        AgentTicketBriefVO brief = new AgentTicketBriefVO();
+        brief.setTicketTypeId(ticket.getId());
+        brief.setName(ticket.getName());
+        brief.setType(ticket.getType());
+        brief.setPrice(ticket.getPrice());
+        brief.setAvailableStock(ticket.getAvailableStock());
+
+        LocalDateTime now = LocalDateTime.now();
+        boolean onSaleStatus = "ON_SALE".equals(ticket.getStatus());
+        boolean hasStock = ticket.getAvailableStock() != null && ticket.getAvailableStock() > 0;
+        boolean beforeStart = ticket.getSaleStart() != null && now.isBefore(ticket.getSaleStart());
+        boolean afterEnd = ticket.getSaleEnd() != null && now.isAfter(ticket.getSaleEnd());
+
+        boolean onSale = onSaleStatus && hasStock && !beforeStart && !afterEnd;
+        brief.setOnSale(onSale);
+        if (!onSale) {
+            brief.setReason(!onSaleStatus ? "已下架" : !hasStock ? "已售罄" : beforeStart ? "未开售" : "已停售");
+        }
+        return brief;
+    }
+
+    private LocalDate parseAgentDate(String raw, String field) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(raw.trim());
+        } catch (DateTimeParseException e) {
+            throw new BizException(ErrorCode.PARAM_INVALID, field + " 必须是 yyyy-MM-dd 格式");
+        }
+    }
+
+    private EventCategory parseAgentCategory(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return EventCategory.valueOf(raw.trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new BizException(ErrorCode.PARAM_INVALID, "category 只能是 LECTURE、CONTEST、SHOW、CLUB");
+        }
+    }
+
+    private AgentEventDetailVO agentNotFound(String reason) {
+        AgentEventDetailVO vo = new AgentEventDetailVO();
+        vo.setFound(false);
+        vo.setReason(reason);
+        return vo;
     }
 
     /**

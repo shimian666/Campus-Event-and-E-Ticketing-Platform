@@ -325,4 +325,57 @@
            AND deleted = 0
     </update>
 
+    <!--
+      智能体的「我的报名」（文档 14.5.4）。
+      只取有效报名：已取消与已退票的票不能入场，列出来只会误导模型。
+      上限 50 条：再多的清单塞进上下文没有意义，模型只需要看最近要参加的那些。
+    -->
+    <select id="selectMineForAgent" resultType="com.campus.event.module.registration.vo.AgentRegistrationVO">
+        SELECT r.id           AS registration_id,
+               r.registration_no,
+               r.event_id,
+               e.title        AS event_title,
+               r.session_id,
+               s.title        AS session_title,
+               s.start_time,
+               s.end_time,
+               r.status
+          FROM registration r
+          JOIN event_info e ON e.id = r.event_id
+          JOIN event_session s ON s.id = r.session_id
+         WHERE r.user_id = #{userId}
+           AND r.deleted = 0
+           AND r.status IN ('REGISTERED', 'CHECKED_IN')
+        <if test="from != null">
+           AND s.start_time &gt;= #{from}
+        </if>
+        <if test="to != null">
+           AND s.start_time &lt; DATE_ADD(#{to}, INTERVAL 1 DAY)
+        </if>
+         ORDER BY s.start_time, r.id
+         LIMIT 50
+    </select>
+
+    <!--
+      时间冲突：半开区间重叠判定 start &lt; 候选结束 AND end &gt; 候选开始。
+      与 M4 场地冲突检测同一套口径，边界相接（上一场 21:00 结束、下一场 21:00 开始）不算冲突。
+    -->
+    <select id="selectOverlap" resultType="com.campus.event.module.registration.vo.AgentConflictVO">
+        SELECT r.id           AS registration_id,
+               e.title        AS event_title,
+               s.title        AS session_title,
+               s.start_time,
+               s.end_time
+          FROM registration r
+          JOIN event_info e ON e.id = r.event_id
+          JOIN event_session s ON s.id = r.session_id
+         WHERE r.user_id = #{userId}
+           AND r.deleted = 0
+           AND r.status IN ('REGISTERED', 'CHECKED_IN')
+           AND s.start_time &lt; #{end}
+           AND s.end_time &gt; #{start}
+         ORDER BY s.start_time
+         LIMIT 1
+    </select>
+
 </mapper>

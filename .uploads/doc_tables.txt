@@ -1,0 +1,1229 @@
+===== TABLE 0 rows=9 =====
+项目 | 内容
+项目名称 | 校园大型活动报名与电子票务平台
+课程名称 | 《软件系统开发实践》期末综合实践项目
+文档类型 | 软件需求规格说明书（SRS）+ 接口设计说明（API Spec）
+编制依据 | 课程选题文档（项目 03）；sql/schema.sql（13 张表、149 个字段）；数据库表结构说明.md
+数据库 | MySQL 8.0 / InnoDB / utf8mb4（可选 PostgreSQL 18）
+技术栈 | Spring Boot + Spring MVC + MyBatis-Plus + Spring Security + JWT + Spring AI + Vue 3 + TypeScript + Element Plus
+编写日期 | 2026-12-13
+适用阶段 | 概要设计、详细设计、编码、联调、测试、验收演示
+===== TABLE 1 rows=6 =====
+读者 | 关注章节 | 用途
+后端开发 | 2.4 节（包结构）、第 3—14 章、第 16—18 章 | 按模块建包并实现 Controller / Service / Mapper，按状态机与事务边界写代码
+前端开发 | 第 3 章、各模块 4.x.4 接口定义、附录 A | 定义请求路径、参数、统一响应解析、错误码提示文案
+数据库设计 | 第 2.6 节、第 15 章、附录 B | 核对表—接口映射，确认索引与约束能支撑查询
+测试 | 第 20 章、各模块业务路径 | 按用例表执行，按业务路径构造异常分支
+答辩与验收 | 第 2 章、第 15 章、第 18 章、附录 A | 准备演示脚本，核对验收标准逐条达成
+===== TABLE 2 rows=13 =====
+术语 | 含义 | 在本文档中的落点
+活动 Event | 一次对外发布的讲座、竞赛、演出或社团活动，是报名的最小业务单元 | 表 event_info
+场次 Session | 活动的具体一场（如「第一场 19:00」），名额、时间、场地都挂在场次上 | 表 event_session
+票种 TicketType | 场次下的一类票（普通票、VIP 票），持有独立价格与库存 | 表 ticket_type
+名额 / 库存 | 两层容量：场次 capacity—booked 是总量，票种 total_stock—available_stock 是票量 | 17.1 节
+报名 Registration | 一条报名记录 = 一次占位 = 一张电子票 = 一个二维码 | 表 registration
+电子票 | registration.ticket_code 生成的二维码，核验端扫的就是它 | 10.6 节
+核验 Check-in | 现场扫码，把报名状态从 REGISTERED 改为 CHECKED_IN | 表 check_in_record
+逻辑删除 | deleted 字段置 1，查询永远带 deleted = 0，数据不物理删除 | 全部业务表
+生成列 | 由表达式自动计算的列，业务代码不可写；本项目用 STORED 生成列实现条件唯一 | schema 中 active_session / active_order
+乐观锁 | 用 version 字段做条件更新，版本不符则更新 0 行、由上层重试 | event_session.version
+幂等键 | 前端为一次提交生成的 UUID，服务端靠唯一索引挡住重复提交 | registration.idempotency_key
+原子条件更新 | 把「判断 + 扣减」写成一条带 WHERE 条件的 UPDATE，用影响行数判断成败 | 17.1 节
+===== TABLE 3 rows=4 =====
+文件 | 内容 | 本文档的使用方式
+软件系统开发实践课程期末综合实践项目选题.docx | 统一技术要求（1.1—1.5）、交付物与评分维度（2.2—2.3）、项目 03 的业务范围与建议表名 | 模块划分与 AI 工具要求直接沿用第 1.4、1.5 节的硬性规定；项目 03 的 10 个验收标准逐条落到第 20 章
+sql/schema.sql | 13 张表的完整 DDL：字段、类型、默认值、唯一键、普通索引、检查约束、8 条外键 | 本文档所有字段名、枚举值、约束名以该脚本为唯一真源
+数据库表结构说明.md | 逐字段语义、三张表共享的「软唯一」技巧、防超卖链路、23 条关联中 8 加 11 不加的取舍 | 第 15 章状态机与第 17 章并发设计直接引用其结论
+===== TABLE 4 rows=15 =====
+选题建议表 | 实际落地表 | 差异与处理
+users / organizers | sys_user | 合并为一张表，用 role（PARTICIPANT / ORGANIZER / CHECKER / ADMIN）区分身份；不设独立 organizers 表
+events | event_info | 改名；增加 cover_url、tags、summary、notice、venue_name 冗余列
+event_sessions | event_session | 改名；增加 booked、version（乐观锁）
+venues | venue | 改名；只保留名称、楼栋、容量，用于场次冲突检测
+ticket_types / ticket_inventory | ticket_type | 两表合并：库存内联为 total_stock / available_stock，不另建库存表；场次级容量由 event_session.capacity + booked 承担
+registrations / tickets | registration | 两表合并：ticket_code 即票号，一号一票；票状态与报名状态同为一个 status 字段
+orders / order_items | ticket_order / order_item | 改名；order_item 与订单一一对应（uk_item_order）
+payment_records | payment_record | 改名；用生成列 active_order 保证一单一成功支付
+refunds | （无独立表） | 退款不建表：体现在 ticket_order.status=REFUNDED、registration.status=REFUNDED、payment_record.status=REFUNDED 与 audit_log 记录中
+checkin_records | check_in_record | 改名；用 uk_checkin_registration 保证一人只成功签到一次
+staff_assignments | （未建表） | 本版本核验员为全局角色授权（role=CHECKER 可核验任意场次）；如需按活动分配，见 2.7 节的可选扩展表
+waitlist_entries | （未建表） | 候补队列列为二期功能，不进入本次验收范围；见 12.6 节说明
+notifications | notice | 改名；user_id 为 NULL 表示广播
+agent_conversations / agent_tool_logs | ai_chat_log | 合并为一张留痕表：question / answer / tool_calls / latency_ms 同表记录
+===== TABLE 5 rows=4 =====
+级别 | 含义 | 对应处理
+P0 | 核心闭环，缺失则项目不成立；验收必查 | 必须实现，进入第 20 章必测用例
+P1 | 完整体验所需，影响演示效果 | 计划内实现，资源不足时可降级为简化实现并书面说明
+P2 | 增强功能，可作为扩展点 | 实现则加分，不实现不扣验收分
+===== TABLE 6 rows=9 =====
+编号 | 目标 | 可验证的度量
+G1 | 活动从创建到对外可见的状态可控 | 草稿态不出现在学生端列表；发布需通过「至少 1 场次 + 每场至少 1 票种 + 时间合法」校验
+G2 | 名额与票量不超卖 | 并发 50 请求抢 10 张票，成功数恰为 10，available_stock 最终为 0，无负值
+G3 | 一人一场一张有效票 | 同一用户重复提交报名，只有一条有效记录；取消后可重新报名
+G4 | 一票只能入场一次 | 同一 ticket_code 连续扫两次，第一次 SUCCESS，第二次 DUPLICATE
+G5 | 付费链路可对账 | 任一已支付订单可查到唯一一条 SUCCESS 支付流水，金额与订单一致
+G6 | 重复提交与重复回调不产生脏数据 | 同一幂等键重复提交，返回首次结果而非新建记录
+G7 | 智能体只依据真实数据回答 | 工具返回空集时，回答中不出现任何活动名与余票数字
+G8 | 有副作用的操作需确认 | 未确认前数据库无新增报名；确认后记录数与工具返回一致
+===== TABLE 7 rows=14 =====
+功能域 | PARTICIPANT 参与者 | ORGANIZER 组织者 | CHECKER 核验员 | ADMIN 平台运营
+注册 / 登录 / 改资料 | 本人 | 本人 | 本人 | 本人
+浏览活动与场次 | ✓ | ✓ | ✓ | ✓
+创建 / 编辑 / 发布活动 | — | 本人创建的活动 | — | 全部
+场次与票种配置 | — | 本人活动 | — | 全部
+调整库存 | — | 本人活动（留审计） | — | 全部（留审计）
+报名 / 购买 / 取消 / 退票 | 本人 | 本人（作为参与者时） | — | —
+查看报名名单 | 仅本人报名 | 本人活动全部报名 | — | 全部
+扫码核验 | — | 本人活动 | ✓（全局授权） | ✓
+查看签到统计与导出 | — | 本人活动 | 本场次 | 全部
+站内通知 | 本人 | 本人 | 本人 | 本人 + 广播
+场地维护 | — | 只读 | 只读 | 增删改
+用户与角色管理 | — | — | — | ✓
+审计日志 | — | 本人活动相关 | — | 全部
+===== TABLE 8 rows=9 =====
+层次 | 技术选型 | 本项目中的职责
+表现层 | Vue 3 + TypeScript + Vite + Element Plus + Pinia + Vue Router + Axios | 活动列表/详情、报名与票夹、组织者工作台、核验台、智能体对话页；Axios 拦截器统一注入 JWT 与解析 code
+接口层 | Spring MVC Controller + Validation | 路径映射、DTO 绑定与校验、调用 Service、统一包装 Result；不写业务分支
+业务层 | Spring Service + @Transactional | 状态流转、权限归属校验、金额计算、库存扣减顺序、幂等处理；AI 工具也只调这一层
+数据层 | MyBatis-Plus Mapper | 条件查询、分页、多表关联、统计聚合 SQL
+安全层 | Spring Security + JWT + BCrypt | 无状态认证过滤器、角色注解、密码摘要、越权拦截
+AI 层 | Spring AI ChatClient + DeepSeek + Tool Calling | 系统提示词、工具注册、多轮工具调用、结果汇总
+支撑能力 | ZXing（二维码）、Spring Scheduler（定时任务）、本地文件服务（封面）、Springdoc OpenAPI（接口文档） | 电子票二维码生成与解析、超时关单、活动结束、开场提醒扫描、封面图上传、接口自测页
+可选增强 | Redis（库存缓存与分布式锁）、RabbitMQ（变更通知）、SSE（对话流式输出） | 非必做；引入后不得改变以 MySQL 为唯一数据真源的原则
+===== TABLE 9 rows=8 =====
+层次 | 包路径 | 放什么 | 允许依赖
+启动类 | com.campus.event | CampusEventApplication | —
+公共层 | common | Result、PageResult、BizException、ErrorCode、GlobalExceptionHandler、常量、工具 | 仅 JDK 与三方库，不依赖任何 module
+配置层 | config | SecurityConfig、JwtProperties、MybatisPlusConfig、OpenApiConfig、WebMvcConfig | common
+安全层 | security | JwtTokenProvider、JwtAuthenticationFilter、LoginUser、@CurrentUser | common、module/user 的 UserService
+业务层 | module/{模块} | 每个模块自成一个子包，内部再分 controller / service / mapper / entity / dto / vo / enums | common、本模块内部、其他模块的 service 接口
+智能体层 | agent | EventAgentService、AgentToolRegistry、tools/*Tool、提示词资源 | 各模块的 service 接口；不注入任何 Mapper
+任务层 | task | OrderExpireTask、EventFinishTask、EventRemindTask、SoldOutSyncTask | 各模块的 service 接口；不直接写 SQL
+===== TABLE 10 rows=1 =====
+com.campus.event / ├── CampusEventApplication.java / ├── common/ / │   ├── result/        Result、PageResult / │   ├── exception/     BizException、ErrorCode、GlobalExceptionHandler / │   ├── constant/      角色、订单、核验三类常量 / │   └── util/          票码生成、脱敏、时间区间 / ├── config/            Security、JWT、MyBatis-Plus、OpenAPI、WebMvc / ├── security/          TokenProvider、认证过滤器、LoginUser / ├── module/ / │   ├── user/          M1 认证与用户 / │   ├── venue/         M2 场地 / │   ├── event/         M3 活动 / │   ├── session/       M4 场次 / │   ├── ticket/        M5 票种与库存 / │   ├── registration/  M6 报名与电子票 / │   ├── order/         M7 订单与支付 / │   ├── checkin/       M8 现场核验 / │   ├── notice/        M9 站内通知 / │   ├── audit/         操作审计（横切） / │   └── stat/          M10 工作台与统计 / ├── agent/             M11 智能体适配层 / │   ├── EventAgentService.java / │   ├── AgentToolRegistry.java / │   ├── prompt/system-prompt.md / │   └── tools/         6 个工具类 / └── task/              4 个定时任务
+===== TABLE 11 rows=1 =====
+module/registration/ / ├── controller/ / │   ├── RegistrationController.java        报名、票夹、详情、电子票、二维码、取消 / │   └── EventRegistrationController.java   组织者查看活动报名名单与导出 / ├── service/ / │   ├── RegistrationService.java           对外接口（含供 order / agent / checkin 调用的方法） / │   └── impl/RegistrationServiceImpl.java  事务、库存与名额扣减、幂等处理 / ├── mapper/ / │   └── RegistrationMapper.java            继承 BaseMapper<Registration> + 自定义统计 SQL / ├── entity/ / │   └── Registration.java                  与 registration 表一一对应 / ├── dto/ / │   ├── RegistrationCreateReq.java         sessionId、ticketTypeId、realName、studentNo / │   ├── RegistrationQueryReq.java          status、scope、page、size / │   └── RegistrationCancelReq.java         取消原因（可选） / ├── vo/ / │   ├── RegistrationVO.java                票夹列表项 / │   ├── TicketVO.java                      电子票票面 / │   └── RegistrationDetailVO.java          含活动、场次、票种、核验记录 / ├── convert/ / │   └── RegistrationConverter.java         Entity 与 VO 互转（手写或 MapStruct） / └── enums/ /     └── RegistrationStatus.java             REGISTERED / CHECKED_IN / CANCELLED / REFUNDED
+===== TABLE 12 rows=1 =====
+resources/ / ├── application.yml / ├── application-dev.yml / ├── db/schema.sql                 建表脚本（幂等，spring.sql.init 自动执行） / ├── db/seed.sql                   演示数据（4 个角色账号、场地、活动） / ├── mapper/ / │   ├── event/EventInfoMapper.xml / │   ├── session/EventSessionMapper.xml / │   ├── ticket/TicketTypeMapper.xml / │   ├── registration/RegistrationMapper.xml / │   ├── order/TicketOrderMapper.xml / │   └── stat/StatMapper.xml / └── prompt/system-prompt.md       智能体系统提示词（启动时加载，便于调参不改代码）
+===== TABLE 13 rows=13 =====
+模块 | 包名 | Controller | Service（对外接口） | Entity
+M1 | module.user | AuthController、UserController、AdminUserController | AuthService、UserService | SysUser
+M2 | module.venue | VenueController | VenueService | Venue
+M3 | module.event | EventController、OrganizerEventController | EventService | EventInfo
+M4 | module.session | SessionController | SessionService | EventSession
+M5 | module.ticket | TicketTypeController | TicketService | TicketType
+M6 | module.registration | RegistrationController、EventRegistrationController | RegistrationService | Registration
+M7 | module.order | OrderController、PaymentCallbackController | OrderService、PaymentService | TicketOrder、OrderItem、PaymentRecord
+M8 | module.checkin | CheckinController | CheckinService | CheckInRecord
+M9 | module.notice | NoticeController | NoticeService | Notice
+M10 | module.stat | OrganizerStatController、AdminController | StatService | —（聚合查询）
+横切 | module.audit | AdminAuditController | AuditService | AuditLog
+M11 | agent | AgentController | EventAgentService（非业务 Service） | AiChatLog 归 agent
+===== TABLE 14 rows=1 =====
+// 允许：registration 调 ticket 的 Service 扣库存，再调 notice 写通知 / @Service / public class RegistrationServiceImpl implements RegistrationService { /   /     private final TicketService ticketService;        // 跨模块：只注入接口 /     private final SessionService sessionService; /     private final NoticeService noticeService; /     private final RegistrationMapper registrationMapper; /   /     @Transactional(rollbackFor = Exception.class) /     public RegistrationVO register(Long userId, RegistrationCreateReq req) { /         ticketService.decreaseStock(req.getTicketTypeId());        // 不自己写 UPDATE /         sessionService.increaseBooked(req.getSessionId()); /         Registration reg = buildRegistration(userId, req); /         registrationMapper.insert(reg); /         noticeService.sendRegisterSuccess(userId, reg.getEventId(), reg.getRegistrationNo()); /         return RegistrationConverter.toVO(reg); /     } / } /   / // 禁止：event 模块直接注入 registration 的 Mapper 做跨表查询 / // private final RegistrationMapper registrationMapper;   ← 包结构上不允许，ArchUnit 可加规则拦截
+===== TABLE 15 rows=7 =====
+规则 | 说明 | 违反后的典型症状
+不跨模块注入 Mapper | 只能用对方 Service；Mapper 视为模块私有 | 表结构一改，多个模块同时编译失败
+不跨模块返回 Entity | 跨模块传值用 VO/DTO；Entity 只在 service 与 mapper 之间流转 | 序列化出多余字段、懒加载异常、越权暴露内部字段
+不反向依赖 | notice、audit、ticket 等下层模块不得 import 上层模块的类 | 循环依赖，Spring 启动报 BeanCurrentlyInCreationException
+common 保持零业务 | common 里不出现任何业务枚举与业务表字段 | 公共层变成第二个业务层，无法复用
+agent 不注入 Mapper | 工具类只调 Service，物理上杜绝模型触达 SQL | AI 绕过业务校验，超卖与越权
+task 不写 SQL | 定时任务只调 Service 方法，事务边界在 Service | 事务范围失控、失败后无法回补
+===== TABLE 16 rows=12 =====
+编号 | 模块名称 | 核心职责 | 主要数据表 | URL 前缀 | 级别
+M1 | 认证与用户 | 注册、登录、JWT 签发与校验、资料维护、角色与状态管理、可分配核验员查询 | sys_user | /api/auth、/api/users | P0
+M2 | 场地管理 | 场地档案维护、容量登记、场次冲突预检的数据基础 | venue | /api/venues | P1
+M3 | 活动管理 | 活动创建、编辑、发布、取消、结束、列表检索与详情 | event_info | /api/events | P0
+M4 | 场次管理 | 场次增删改、时间与场地冲突检测、名额上限维护、开放/关闭 | event_session、venue | /api/events/{id}/sessions、/api/sessions | P0
+M5 | 票种与库存 | 票种配置、价格与售卖窗口、库存增减与审计、售罄与下架 | ticket_type | /api/ticket-types | P0
+M6 | 报名与电子票 | 免费/实名票报名、名额与库存扣减、票码生成、票夹、取消报名 | registration、ticket_type、event_session | /api/registrations | P0
+M7 | 订单与支付 | 付费票下单、模拟支付、支付回调幂等、超时关单、退票退款 | ticket_order、order_item、payment_record | /api/orders、/api/payments | P0
+M8 | 现场核验 | 扫码验票、重复核验拦截、场次校验、核验记录与到场统计 | check_in_record、registration | /api/checkin | P0
+M9 | 站内通知 | 报名成功、活动变更、开场提醒、退款通知、广播、已读标记 | notice | /api/notices | P1
+M10 | 工作台与统计 | 组织者概览、报名与到场统计、导出、审计日志查询 | 多表聚合、audit_log | /api/organizer、/api/admin | P1
+M11 | AI 智能体 | 自然语言理解、工具选择与多步骤调用、确认后执行、会话留痕 | ai_chat_log + 各业务表 | /api/agent | P0
+===== TABLE 17 rows=7 =====
+能力 | 本期处理 | 说明
+候补队列 | 不实现 | schema 无 waitlist 表；名额满时直接返回「已满」并提示关注已发布活动。二期可加 waitlist_entry(event_id, session_id, user_id, seq_no, status) 并用唯一键 (user_id, session_id) 防重复排队
+核验员按活动分配 | 不实现 | 本版本 role=CHECKER 即可核验任意开放场次；如需按活动授权，可加 staff_assignment(id, event_id, session_id, user_id, role) 并在扫码时校验归属
+真实支付 | 模拟 | payment_record 记录模拟流水；不接第三方支付网关
+短信 / 邮件 | 站内通知替代 | notice 表；不接短信网关
+Redis | 可选 | 用于库存缓存与待确认动作存储；不引入时用数据库与本地缓存实现同样语义
+WebSocket / SSE | 可选 | 智能体对话可选用 SSE 流式输出；报名余票刷新用轮询
+===== TABLE 18 rows=8 =====
+规则 | 说明 | 示例
+统一前缀 /api | 所有业务接口以 /api 开头，便于网关与安全规则统一配置 | /api/events
+资源用复数名词 | 路径只出现名词，动作由 HTTP 方法表达 | GET /api/events、POST /api/registrations
+层级不超过三级 | 子资源挂在父资源下，超过三级改用查询参数 | /api/events/{eventId}/sessions
+状态变更用子路径 + POST | 不是 CRUD 的动作，用「资源/{id}/动作」表达 | POST /api/events/12/publish、POST /api/registrations/8/cancel
+查询参数用驼峰 | 与前端 TS 习惯一致；路径变量用大括号占位 | ?category=LECTURE&startDate=2026-12-20
+方法语义固定 | GET 查询（无副作用）、POST 创建或动作、PUT 全量更新、PATCH 局部更新、DELETE 逻辑删除 | PUT /api/venues/3
+管理端与个人端分前缀 | 个人资源用 /my，组织者用 /organizer，平台运营用 /admin | GET /api/registrations/my、GET /api/organizer/events
+===== TABLE 19 rows=1 =====
+{ /   "code": 0, /   "message": "OK", /   "data": { } / }
+===== TABLE 20 rows=4 =====
+字段 | 类型 | 说明
+code | int | 业务状态码：0 表示成功；非 0 见 3.6 节错误码表
+message | string | 面向用户的中文提示，可直接展示在 Element Plus 的 ElMessage 中
+data | object / array / null | 业务数据；失败时为 null，校验失败时可为字段错误列表
+===== TABLE 21 rows=1 =====
+// 参数校验失败（HTTP 200，code 非 0） / { /   "code": 10001, /   "message": "参数校验失败", /   "data": [ /     { "field": "sessionId", "message": "场次不能为空" }, /     { "field": "ticketTypeId", "message": "票种不能为空" } /   ] / } /   / // 库存不足（业务异常，HTTP 200） / { /   "code": 40002, /   "message": "该票种已售罄", /   "data": null / }
+===== TABLE 22 rows=5 =====
+参数 | 类型 | 必填 | 默认 | 说明
+page | int | 否 | 1 | 页码，从 1 开始；小于 1 按 1 处理
+size | int | 否 | 10 | 每页条数，上限 100，超过按 100 处理
+sort | string | 否 | 按接口定义 | 排序字段，仅允许白名单字段，防止 SQL 注入；格式 startTime,desc
+keyword | string | 否 | — | 关键词，服务端做 trim 与长度限制（≤50）
+===== TABLE 23 rows=1 =====
+{ /   "code": 0, /   "message": "OK", /   "data": { /     "records": [], /     "total": 137, /     "page": 1, /     "size": 10, /     "pages": 14 /   } / }
+===== TABLE 24 rows=1 =====
+Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9... /   / // 载荷 claims / { /   "sub": "12",              // 用户 id /   "username": "20231234", /   "role": "PARTICIPANT",    // PARTICIPANT / ORGANIZER / CHECKER / ADMIN /   "iat": 1765620000, /   "exp": 1765706400         // 默认 24 小时 / }
+===== TABLE 25 rows=8 =====
+环节 | 实现要点
+签发 | AuthService 校验用户名/密码（BCryptPasswordEncoder.matches），校验 status=1、deleted=0，写入 claims 后 HS256 签名
+解析 | JwtAuthenticationFilter 每个请求解析，失败不抛异常而是直接放行到后续的 401 处理，避免过滤器链中断
+注入 | 解析成功后把 LoginUser（id、username、role）放入 SecurityContext；Controller 用 @AuthenticationPrincipal 或自定义 @CurrentUser 取用
+角色校验 | 接口上用 @PreAuthorize("hasRole('ORGANIZER')") 等注解；需要「本人」语义时在 Service 内二次校验归属
+归属校验 | 一律用带条件的查询：WHERE id = #{id} AND organizer_id = #{currentUserId} AND deleted = 0，查不到即 403/404，禁止先查后比
+密码 | 仅存 BCrypt 摘要（列长 128 为算法升级留余量）；任何接口与日志都不得输出 password 字段
+越权防护 | 请求体中的 userId、role、status 字段一律忽略（DTO 中不定义），服务端只信 JWT
+===== TABLE 26 rows=6 =====
+接口 | 幂等载体 | 唯一索引 | 重复时的行为
+POST /api/registrations | Idempotency-Key → registration.idempotency_key | uk_reg_idempotency | 捕获 Duplicate entry，按 key 查出已有报名并原样返回，code=0
+POST /api/orders | Idempotency-Key 记录在前端，服务端用 uk_order_user_active_session 兜底 | uk_order_user_active_session | 返回已存在的进行中订单，code=0，message 提示「已存在待支付订单」
+POST /api/payments/callback | 报文内 idempotencyKey → payment_record.idempotency_key | uk_pay_idem、uk_pay_active_order | 返回 code=0 且 data.duplicated=true，不做任何写入
+POST /api/registrations/{id}/cancel | 条件更新 status | — | 已是 CANCELLED 时返回 code=0 且 data.changed=false
+POST /api/checkin/scan | uk_checkin_registration | uk_checkin_registration | 第二次扫码记一条 DUPLICATE 失败记录并返回 70002
+===== TABLE 27 rows=11 =====
+码段 | 归属 | 说明
+0 | — | 成功
+1xxxx | 通用 | 参数、幂等、频率、资源不存在
+2xxxx | 认证与用户 | 令牌、账号、角色、密码
+3xxxx | 活动与场次 | 活动状态、时间、场地冲突
+4xxxx | 票种与库存 | 库存、售卖窗口、下架
+5xxxx | 报名 | 重复报名、状态不可取消
+6xxxx | 订单与支付 | 订单状态、支付回调、退款
+7xxxx | 核验 | 票码无效、重复签到、场次不符
+8xxxx | 智能体 | 工具失败、待确认动作失效
+9xxxx | 系统 | 未捕获异常、数据库异常
+===== TABLE 28 rows=50 =====
+code | 常量名 | message | 触发场景
+0 | SUCCESS | OK | 成功
+10001 | PARAM_INVALID | 参数校验失败 | DTO 校验不通过，data 返回字段级错误
+10002 | METHOD_NOT_ALLOWED | 请求方法不支持 | 用错 HTTP 动词
+10003 | RESOURCE_NOT_FOUND | 数据不存在或已删除 | 按 id 查不到或 deleted=1
+10004 | DUPLICATE_REQUEST | 重复提交，请勿多次点击 | 非幂等接口检测到短时间重复
+10005 | TOO_MANY_REQUESTS | 操作过于频繁，请稍后再试 | 限流触发（如扫码接口）
+20001 | UNAUTHORIZED | 未登录或登录已失效 | 无令牌、令牌签名错误
+20002 | TOKEN_EXPIRED | 登录已过期，请重新登录 | exp 过期
+20003 | FORBIDDEN | 无权限执行该操作 | 角色不符或资源不属于本人
+20004 | ACCOUNT_DISABLED | 账号已被禁用，请联系管理员 | status=0
+20005 | BAD_CREDENTIALS | 账号或密码错误 | 登录失败（不区分账号不存在与密码错）
+20006 | USERNAME_EXISTS | 该登录账号已被注册 | uk_user_username 冲突
+20007 | STUDENT_NO_EXISTS | 该学号已被注册 | uk_user_student_no 冲突
+20008 | OLD_PASSWORD_WRONG | 原密码不正确 | 修改密码
+30001 | EVENT_NOT_FOUND | 活动不存在 | 活动被删除或 id 错误
+30002 | EVENT_STATUS_INVALID | 当前活动状态不允许该操作 | 如对已发布活动做全量编辑
+30003 | EVENT_TIME_INVALID | 活动时间不合法 | 结束时间不晚于开始时间
+30004 | PUBLISH_CHECK_FAILED | 发布校验未通过 | 缺场次、缺票种、场次时间越界
+30005 | SESSION_NOT_FOUND | 场次不存在 | 场次 id 错误或已删除
+30006 | SESSION_CONFLICT | 该场地在所选时间段已有安排 | 场地时间重叠
+30007 | SESSION_CLOSED | 该场次已关闭报名 | status != OPEN
+30008 | REGISTRATION_CLOSED | 报名已截止 | now 晚于场次开始或活动已结束
+40001 | TICKET_NOT_FOUND | 票种不存在 | 票种 id 错误或已删除
+40002 | STOCK_NOT_ENOUGH | 该票种已售罄 | available_stock 扣减影响 0 行
+40003 | SALE_WINDOW_CLOSED | 不在售票时间内 | 未到 sale_start 或已过 sale_end
+40004 | TICKET_OFFLINE | 该票种已下架 | status=OFFLINE
+40005 | TICKET_SESSION_MISMATCH | 票种与场次不匹配 | ticket.session_id != 请求 sessionId
+40006 | STOCK_OVER_CAPACITY | 库存总量超过场次名额 | SUM(total_stock) > session.capacity
+40007 | TICKET_REQUIRES_PAYMENT | 该票种需通过订单支付 | 对 PAID 票调用直报接口
+50001 | ALREADY_REGISTERED | 你已报名该场次 | uk_reg_user_active_session 冲突
+50002 | REGISTRATION_NOT_FOUND | 报名记录不存在 | id 错误或不属于本人
+50003 | REGISTRATION_STATUS_INVALID | 当前报名状态不允许该操作 | 已签到再取消
+50004 | REFUND_NOT_ALLOWED | 该票不支持退票 | refundable=0 或已签到
+60001 | ORDER_NOT_FOUND | 订单不存在 | 订单 id 错误或不属于本人
+60002 | ORDER_STATUS_INVALID | 当前订单状态不允许该操作 | 非 PENDING 状态发起支付
+60003 | ORDER_EXPIRED | 订单已超时关闭 | expire_time 已过
+60004 | ORDER_ALREADY_PAID | 订单已支付，请勿重复支付 | status=PAID
+60005 | PAY_AMOUNT_MISMATCH | 支付金额与订单金额不一致 | 回调金额校验失败
+60006 | PAY_CALLBACK_DUPLICATED | 重复的支付回调 | uk_pay_idem 冲突（返回 code=0 时置 duplicated）
+70001 | TICKET_CODE_INVALID | 票码无效 | ticket_code 查不到
+70002 | TICKET_DUPLICATED_CHECKIN | 该票已核验，请勿重复入场 | uk_checkin_registration 冲突
+70003 | WRONG_SESSION | 该票不属于当前场次 | registration.session_id != 请求 sessionId
+70004 | CHECKIN_WINDOW_CLOSED | 不在可入场时间内 | 早于开场前 60 分钟或晚于场次结束
+70005 | TICKET_CANCELLED | 该票已取消或已退 | status 为 CANCELLED / REFUNDED
+80001 | AGENT_ERROR | 智能体暂时无法回答，请稍后再试 | 模型调用异常
+80002 | TOOL_EXEC_FAILED | 工具执行失败 | Service 抛业务异常，转结构化错误
+80003 | PENDING_ACTION_EXPIRED | 待确认操作已失效，请重新发起 | actionId 过期（默认 5 分钟）
+90001 | INTERNAL_ERROR | 服务器开小差了，请稍后再试 | 未捕获异常（日志留堆栈，响应不带堆栈）
+90002 | DB_ERROR | 数据处理失败 | 数据库异常（如外键 1452、检查约束 3819）
+===== TABLE 29 rows=9 =====
+类型 | 约定 | 示例
+时间（入参） | 字符串 yyyy-MM-dd HH:mm:ss；日期型筛选用 yyyy-MM-dd | "2026-12-20 19:00:00"
+时间（出参） | 同格式字符串，不返回时间戳数字，避免时区歧义 | "2026-12-20 19:00:00"
+金额 | 统一用字符串返回两位小数，避免 JS 浮点精度问题；入参用数字或字符串均可，服务端转 BigDecimal | "128.00"
+布尔 | 出参用 true/false，入参不接受 1/0（服务端 TINYINT 在 Entity 层转换） | true
+枚举 | 一律用大写下划线字符串，前端做映射表；不接受数字编码 | "ON_SALE"
+长整型 id | 出参用字符串或 number 均可，但前端需按 number 处理；超过 2^53 的场景本项目不会出现 | 1024
+空值 | 字段无值时返回 null 而不是空字符串，便于前端用 ?? 兜底 | null
+富文本 | 活动详情 description 允许 HTML，前端用 v-html 渲染前必须过滤 script（或统一用纯文本 + 换行） | "<p>...</p>"
+===== TABLE 30 rows=10 =====
+功能点 | 说明 | 优先级
+注册 | 学生自助注册，角色固定为 PARTICIPANT；用户名与学号唯一 | P0
+登录 | 账号密码登录，返回 JWT 与用户信息；禁用账号拒绝登录 | P0
+登出 | 前端清除令牌；服务端记录审计（可选 Redis 黑名单强制失效） | P0
+当前用户信息 | 凭令牌返回 id、用户名、真实姓名、角色、状态，供前端渲染菜单 | P0
+修改资料 | 真实姓名、手机号、邮箱；用户名与学号不可改 | P1
+修改密码 | 校验原密码，新密码 BCrypt 重新摘要 | P1
+用户列表与检索 | 管理员按角色、关键词分页查看账号 | P1
+启用 / 禁用账号 | 禁用只挡登录，不清数据；操作写 audit_log | P1
+查询可分配核验员 | 组织者查看 CHECKER 角色账号，用于线下告知 | P2
+===== TABLE 31 rows=10 =====
+# | 方法 | URL | 说明 | 权限
+1 | POST | /api/auth/register | 注册参与者账号 | 匿名
+2 | POST | /api/auth/login | 登录并签发 JWT | 匿名
+3 | POST | /api/auth/logout | 登出，记录审计 | 登录
+4 | GET | /api/auth/me | 获取当前登录用户信息 | 登录
+5 | PUT | /api/users/me | 修改本人资料 | 登录
+6 | PUT | /api/users/me/password | 修改本人密码 | 登录
+7 | GET | /api/users | 用户分页列表（按角色/关键词） | ADMIN
+8 | PUT | /api/users/{id}/status | 启用或禁用账号 | ADMIN
+9 | GET | /api/users/checkers | 查询核验员列表 | ORGANIZER / ADMIN
+===== TABLE 32 rows=7 =====
+参数 | 类型 | 必填 | 校验规则与说明
+username | string | 是 | 4—32 位，字母/数字/下划线，唯一；冲突返回 20006
+password | string | 是 | 8—32 位，至少含字母与数字；服务端 BCrypt 摘要后入库
+realName | string | 否 | ≤64 字，用于现场核验对人与证书打印
+studentNo | string | 否 | ≤32 位，唯一；冲突返回 20007。允许为空，多个空值不冲突（唯一索引允许多 NULL）
+phone | string | 否 | 11 位手机号正则；存字符串不存数字
+email | string | 否 | 邮箱格式，≤128
+===== TABLE 33 rows=1 =====
+// 请求 / POST /api/auth/register / { "username": "20231234", "password": "Campus@2026", "realName": "张明", /   "studentNo": "20231234", "phone": "13800001234", "email": "zm@campus.edu.cn" } /   / // 成功响应（data 不返回 password） / { "code": 0, "message": "注册成功", /   "data": { "id": 15, "username": "20231234", "realName": "张明", "role": "PARTICIPANT", "status": 1 } }
+===== TABLE 34 rows=1 =====
+// 请求 / POST /api/auth/login / { "username": "20231234", "password": "Campus@2026" } /   / // 成功响应 / { "code": 0, "message": "登录成功", /   "data": { /     "token": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxNSIsInJvbGUiOiJQQVJUSUNJUEFOVCJ9.xxxx", /     "tokenType": "Bearer", /     "expiresIn": 86400, /     "user": { "id": 15, "username": "20231234", "realName": "张明", "role": "PARTICIPANT", "status": 1 } /   } }
+===== TABLE 35 rows=8 =====
+接口 | 关键行为 | 主要错误码
+POST /api/auth/logout | 取当前令牌，写 audit_log（action=USER_LOGOUT）；如启用 Redis 黑名单，把令牌 jti 写入并设置剩余有效期 | —
+GET /api/auth/me | 从 SecurityContext 取 userId 后查库返回最新资料，不直接返回令牌中的快照（角色可能已被管理员改动） | 20001、20004
+PUT /api/users/me | 只允许改 realName、phone、email；username、studentNo、role、status 即使传入也忽略 | 10001
+PUT /api/users/me/password | 入参 oldPassword、newPassword；校验原密码后用 BCrypt 重新摘要，返回 20008 表示原密码错 | 20008
+GET /api/users | 参数 role、keyword、status、page、size；只返回 id、username、realName、studentNo、role、status、createdAt，绝不返回 password | 20003
+PUT /api/users/{id}/status | 入参 status（0/1）；禁止把自己禁用（返回 20003）；写 audit_log（action=USER_STATUS_CHANGE，detail 记录原值与新值） | 20003、10003
+GET /api/users/checkers | 固定 role=CHECKER 且 status=1，返回 id、realName、phone（脱敏 138****1234） | 20003
+===== TABLE 36 rows=7 =====
+接口 | 操作 | 涉及列 / 约束
+POST /api/auth/register | INSERT sys_user | username（uk_user_username）、student_no（uk_user_student_no）、password=BCrypt、role 默认 PARTICIPANT、status 默认 1
+POST /api/auth/login | SELECT sys_user | WHERE username=? AND deleted=0；校验 status、password
+GET /api/auth/me | SELECT sys_user | WHERE id=? AND deleted=0
+PUT /api/users/me | UPDATE sys_user | SET real_name, phone, email；updated_at 由 ON UPDATE CURRENT_TIMESTAMP 自动刷新
+PUT /api/users/{id}/status | UPDATE sys_user | SET status=?；同时写 audit_log
+GET /api/users | SELECT sys_user | 按 role 走 idx_user_role；按 username 走 uk_user_username
+===== TABLE 37 rows=7 =====
+功能点 | 说明 | 优先级
+场地列表 | 按关键词、楼栋、最小容量筛选，分页 | P1
+场地详情 | 名称、楼栋、容量 | P1
+新增场地 | 管理员维护，名称唯一 | P1
+修改场地 | 改名称、楼栋、容量；改容量时校验不小于已有场次的已报名数 | P1
+删除场地 | 逻辑删除；被未结束场次引用时拒绝 | P1
+时段可用性预检 | 给定场地与时间段，返回是否冲突，供组织者建场次前预判 | P2
+===== TABLE 38 rows=7 =====
+# | 方法 | URL | 说明 | 权限
+1 | GET | /api/venues | 场地分页列表 | 登录
+2 | GET | /api/venues/{id} | 场地详情 | 登录
+3 | POST | /api/venues | 新增场地 | ADMIN
+4 | PUT | /api/venues/{id} | 修改场地 | ADMIN
+5 | DELETE | /api/venues/{id} | 逻辑删除场地 | ADMIN
+6 | GET | /api/venues/{id}/availability | 指定时间段是否可用 | ORGANIZER / ADMIN
+===== TABLE 39 rows=5 =====
+参数 | 类型 | 必填 | 说明
+keyword | string | 否 | 匹配 name 或 building，前后模糊
+building | string | 否 | 精确匹配楼栋
+minCapacity | int | 否 | 容量下限，用于「至少坐 200 人」的筛选
+page / size / sort | — | 否 | 分页与排序，sort 白名单：capacity、name、createdAt
+===== TABLE 40 rows=1 =====
+{ "code": 0, "message": "OK", /   "data": { "records": [ /       { "id": 3, "name": "学术报告厅", "building": "图书馆一层", "capacity": 320, /         "createdAt": "2026-11-01 09:12:00" } /     ], "total": 8, "page": 1, "size": 10, "pages": 1 } }
+===== TABLE 41 rows=1 =====
+// 请求 / { "name": "学术报告厅", "building": "图书馆一层", "capacity": 320 } /   / // 成功：data 返回新 id / { "code": 0, "message": "创建成功", "data": { "id": 3 } } /   / // 名称重复：捕获 uk_venue_name 冲突 / { "code": 10003, "message": "场地名称已存在", "data": null }
+===== TABLE 42 rows=1 =====
+GET /api/venues/3/availability?startTime=2026-12-20 19:00:00&endTime=2026-12-20 21:00:00 /   / { "code": 0, "message": "OK", /   "data": { /     "available": false, /     "conflicts": [ /       { "sessionId": 41, "eventTitle": "校园歌手大赛决赛", "title": "第一场 19:00", /         "startTime": "2026-12-20 18:30:00", "endTime": "2026-12-20 21:30:00" } /     ] /   } }
+===== TABLE 43 rows=6 =====
+列 | 约束 | 业务含义与注意点
+id | 主键自增 | —
+name | NOT NULL、uk_venue_name | 唯一，防止同一场地录成多条导致冲突检测失效
+building | 可空 | 用于按楼栋筛选
+capacity | NOT NULL DEFAULT 0 | 额定容量，仅作参考；真正的名额上限在 event_session.capacity
+deleted | NOT NULL DEFAULT 0 | 逻辑删除；查询必须带 deleted = 0
+===== TABLE 44 rows=12 =====
+功能点 | 说明 | 优先级
+活动列表（公开） | 仅返回 PUBLISHED 且未删除；支持分类、关键词、日期区间、排序、分页 | P0
+活动详情（公开） | 返回活动信息 + 场次列表 + 票种余量摘要；草稿态仅本人可见 | P0
+创建活动 | 组织者创建，初始状态 DRAFT | P0
+编辑活动 | DRAFT 可全量编辑；PUBLISHED 仅允许改封面、简介、详情、须知 | P0
+发布活动 | 校验场次与票种完整性后置 PUBLISHED | P0
+取消活动 | 置 CANCELLED，级联关闭场次、取消未使用报名、退款、发通知 | P0
+结束活动 | 置 FINISHED；也可由定时任务按 end_time 自动结束 | P1
+删除活动 | 仅 DRAFT 且无报名时逻辑删除 | P1
+我的活动列表 | 组织者按状态查看自己发布的活动 | P0
+封面上传 | 走统一文件接口，返回 URL 后回填 cover_url | P1
+活动检索建议词 | 按标题前缀匹配，供搜索框联想 | P2
+===== TABLE 45 rows=11 =====
+# | 方法 | URL | 说明 | 权限
+1 | GET | /api/events | 活动分页列表（公开） | 匿名可访问
+2 | GET | /api/events/{id} | 活动详情（含场次与票种摘要） | 匿名可访问
+3 | POST | /api/events | 创建活动（草稿） | ORGANIZER
+4 | PUT | /api/events/{id} | 编辑活动 | ORGANIZER 本人 / ADMIN
+5 | POST | /api/events/{id}/publish | 发布活动 | ORGANIZER 本人 / ADMIN
+6 | POST | /api/events/{id}/cancel | 取消活动并级联处理 | ORGANIZER 本人 / ADMIN
+7 | POST | /api/events/{id}/finish | 手动结束活动 | ORGANIZER 本人 / ADMIN
+8 | DELETE | /api/events/{id} | 删除草稿活动 | ORGANIZER 本人 / ADMIN
+9 | GET | /api/organizer/events | 我发布的活动列表 | ORGANIZER
+10 | GET | /api/events/suggest | 标题联想（前缀匹配） | 匿名可访问
+===== TABLE 46 rows=7 =====
+参数 | 类型 | 必填 | 说明
+category | string | 否 | LECTURE / CONTEST / SHOW / CLUB，命中 idx_event_category
+keyword | string | 否 | 标题模糊匹配；≤50 字，命中 idx_event_title（仅前缀匹配时走索引）
+startDate / endDate | date | 否 | 按 event_info.start_time 落在区间内筛选
+status | string | 否 | 仅组织者/管理员可传；公开访问强制 status=PUBLISHED
+organizerId | long | 否 | 仅管理员可传
+page / size / sort | — | 否 | sort 白名单：startTime、createdAt；默认 startTime,asc
+===== TABLE 47 rows=1 =====
+{ "code": 0, "message": "OK", /   "data": { /     "records": [ /       { "id": 21, "title": "人工智能前沿讲座", "coverUrl": "/static/202612/ai.png", /         "category": "LECTURE", "tags": "AI,学术", "summary": "面向全校的科普讲座", /         "venueName": "学术报告厅", "startTime": "2026-12-20 19:00:00", /         "endTime": "2026-12-20 21:00:00", "status": "PUBLISHED", /         "sessionCount": 2, "minPrice": "0.00", "totalAvailable": 156 } /     ], /     "total": 24, "page": 1, "size": 10, "pages": 3 /   } }
+===== TABLE 48 rows=1 =====
+{ "code": 0, "message": "OK", /   "data": { /     "id": 21, /     "title": "人工智能前沿讲座", /     "coverUrl": "/static/202612/ai.png", /     "category": "LECTURE", /     "tags": ["AI", "学术"], /     "summary": "面向全校的科普讲座", /     "description": "<p>本次讲座将介绍……</p>", /     "notice": "1. 请提前 15 分钟入场；2. 需携带校园卡；3. 开场后不予退票。", /     "venueName": "学术报告厅", /     "startTime": "2026-12-20 19:00:00", /     "endTime": "2026-12-20 21:00:00", /     "status": "PUBLISHED", /     "organizer": { "id": 6, "realName": "李老师", "role": "ORGANIZER" }, /     "sessions": [ /       { "id": 31, "title": "第一场 19:00", "venueName": "学术报告厅", /         "startTime": "2026-12-20 19:00:00", "endTime": "2026-12-20 20:30:00", /         "capacity": 200, "booked": 44, "remaining": 156, "status": "OPEN", /         "ticketTypes": [ /           { "id": 51, "name": "普通票", "type": "FREE", "price": "0.00", /             "availableStock": 136, "saleStart": null, "saleEnd": null, "refundable": 1 }, /           { "id": 52, "name": "VIP 票", "type": "PAID", "price": "68.00", /             "availableStock": 20, "status": "ON_SALE" } /         ] } /     ], /     "myRegistration": { "id": 208, "sessionId": 31, "status": "REGISTERED" } /   } }
+===== TABLE 49 rows=11 =====
+参数 | 类型 | 必填 | 校验规则
+title | string | 是 | 2—200 字
+category | string | 是 | 四类枚举之一，默认 LECTURE
+coverUrl | string | 否 | ≤512，必须来自 /api/files/upload 返回的地址
+tags | string | 否 | ≤255，逗号分隔；服务端去空、去重、最多 6 个
+summary | string | 否 | ≤500，列表页展示
+description | string | 否 | TEXT，前端限 20000 字
+notice | string | 否 | TEXT，参与须知
+venueName | string | 否 | 主场地名称冗余；创建时可空，发布前由场次回填
+startTime | datetime | 是 | 必须早于 endTime，且晚于当前时间
+endTime | datetime | 是 | 与 startTime 间隔 ≤ 30 天
+===== TABLE 50 rows=1 =====
+// 请求（organizer_id 不接受前端传入，由 JWT 取当前用户） / { "title": "人工智能前沿讲座", "category": "LECTURE", "summary": "面向全校的科普讲座", /   "startTime": "2026-12-20 19:00:00", "endTime": "2026-12-20 21:00:00" } /   / // 成功 / { "code": 0, "message": "创建成功", "data": { "id": 21, "status": "DRAFT" } }
+===== TABLE 51 rows=4 =====
+当前状态 | 可改字段 | 不可改字段与原因
+DRAFT | 全部字段（含 startTime / endTime） | 无
+PUBLISHED | coverUrl、summary、description、notice | title、category、startTime、endTime。已对外承诺的时间与名称变更会造成已报名用户困惑，必须走「取消 + 重建」或由管理员操作
+FINISHED / CANCELLED | 无 | 终态不可编辑，接口返回 30002
+===== TABLE 52 rows=6 =====
+# | 校验项 | SQL / 判断 | 不通过提示
+1 | 活动属于当前组织者且未删除 | SELECT ... WHERE id=? AND organizer_id=? AND deleted=0 | 活动不存在或无权操作（30001/20003）
+2 | 活动当前为 DRAFT | status = 'DRAFT' | 仅草稿可发布（30002）
+3 | 至少一个未删除场次 | SELECT COUNT(*) FROM event_session WHERE event_id=? AND deleted=0 | 请先添加至少一个场次
+4 | 每个场次至少一个在售票种 | 对每个场次统计 deleted=0 且 status<>'OFFLINE' 的票种数 | 场次「第一场 19:00」未配置票种
+5 | 时间自洽 | 所有场次 start_time ≥ event.start_time 且 end_time ≤ event.end_time；场次 end_time > start_time | 场次时间超出活动时间范围
+===== TABLE 53 rows=1 =====
+UPDATE event_info /    SET status = 'PUBLISHED', updated_at = NOW() /  WHERE id = #{id} AND organizer_id = #{currentUserId} AND status = 'DRAFT' AND deleted = 0; / -- 影响行数 0 → 状态已被并发改动，返回 30002
+===== TABLE 54 rows=5 =====
+接口 | 关键行为
+POST /api/events/{id}/finish | 仅 PUBLISHED → FINISHED；同时把场次置 FINISHED。定时任务 EventFinishTask 每小时扫描 end_time < NOW() 且 status='PUBLISHED' 的活动做同样处理
+DELETE /api/events/{id} | 仅 DRAFT；且不存在未删除场次或报名（有则提示先删场次）；执行 UPDATE ... SET deleted=1
+GET /api/organizer/events | 强制 organizer_id = 当前用户；按 status 分组计数返回（草稿/已发布/已结束/已取消），供工作台顶部卡片使用
+GET /api/events/suggest | 参数 keyword，返回最多 10 条 {id, title}；SQL 用 title LIKE CONCAT(#{kw},'%') 才能命中 idx_event_title，前后都加 % 会退化为全表扫描
+===== TABLE 55 rows=1 =====
+[组织者]  登录 → 进入工作台 /    1. POST /api/files/upload（封面）            → 得到 coverUrl /    2. POST /api/events                          → eventId，状态 DRAFT /    3. GET  /api/venues                          → 选场地 /    4. POST /api/events/{eventId}/sessions       → sessionId（含场地冲突检测） /    5. POST /api/sessions/{sessionId}/ticket-types → ticketTypeId（含库存校验） /    6. POST /api/events/{eventId}/publish        → 五项校验通过，状态 PUBLISHED / [学生]    7. GET  /api/events?category=LECTURE&startDate=2026-12-20 /           8. GET  /api/events/21                 → 看到场次与余票 /           9. POST /api/registrations             → 报名成功，拿到 ticketCode
+===== TABLE 56 rows=9 =====
+列 | 约束 / 索引 | 业务说明
+title | NOT NULL、idx_event_title | 列表与联想查询；前缀匹配才走索引
+category | NOT NULL DEFAULT 'LECTURE'、idx_event_category | 四类枚举
+tags | VARCHAR(255) | 逗号分隔，不建关联表；校园项目量级不值得
+organizer_id | NOT NULL、idx_event_organizer、fk_event_organizer → sys_user.id | 外键保证组织者真实存在；「我的活动」查询走索引
+venue_name | VARCHAR(128) | 冗余副本，列表页免 JOIN
+start_time / end_time | NOT NULL | 列表排序与筛选；与 idx_event_status_start 组成复合索引
+status | NOT NULL DEFAULT 'DRAFT'、idx_event_status_start(status, start_time) | 最高频查询「已发布 + 按开始时间排序」，等值列在前、排序列在后，顺序不可反
+deleted | NOT NULL DEFAULT 0 | 所有查询必须带 deleted = 0
+===== TABLE 57 rows=7 =====
+功能点 | 说明 | 优先级
+场次列表 | 按活动查全部场次，含已报名数与剩余名额 | P0
+创建场次 | 校验时间、场地归属、场地冲突、是否落在活动时间范围内 | P0
+修改场次 | 仅无人报名时可改时间与场地；容量只允许调大 | P0
+删除场次 | 无人报名时逻辑删除；已发布活动至少保留一个场次 | P1
+开放 / 关闭 | CLOSED 后拒绝新报名，已报名不受影响 | P0
+场次余量查询 | 返回 capacity / booked / 各票种余量 | P0
+===== TABLE 58 rows=8 =====
+# | 方法 | URL | 说明 | 权限
+1 | GET | /api/events/{eventId}/sessions | 某活动的场次列表 | 匿名（公开活动）
+2 | GET | /api/sessions/{id} | 场次详情 | 匿名（公开活动）
+3 | POST | /api/events/{eventId}/sessions | 创建场次 | ORGANIZER 本人 / ADMIN
+4 | PUT | /api/sessions/{id} | 修改场次 | ORGANIZER 本人 / ADMIN
+5 | DELETE | /api/sessions/{id} | 删除场次 | ORGANIZER 本人 / ADMIN
+6 | PATCH | /api/sessions/{id}/status | 开放或关闭场次 | ORGANIZER 本人 / ADMIN
+7 | GET | /api/sessions/{id}/availability | 场次实时余量 | 登录
+===== TABLE 59 rows=7 =====
+参数 | 类型 | 必填 | 校验规则
+title | string | 是 | ≤128，如「第一场 19:00」
+venueId | long | 否 | 必须存在于 venue 且 deleted=0；线上活动可不填
+startTime | datetime | 是 | 必须在活动 start_time 与 end_time 之间
+endTime | datetime | 是 | 必须晚于 startTime；单场时长 ≤ 12 小时
+capacity | int | 是 | ≥1，≤ venue.capacity（若填了场地）
+status | string | 否 | 默认 OPEN
+===== TABLE 60 rows=1 =====
+// 请求 / POST /api/events/21/sessions / { "title": "第一场 19:00", "venueId": 3, /   "startTime": "2026-12-20 19:00:00", "endTime": "2026-12-20 20:30:00", "capacity": 200 } /   / // 场地冲突 / { "code": 30006, "message": "该场地在所选时间段已有安排", "data": null }
+===== TABLE 61 rows=1 =====
+SELECT COUNT(1) /   FROM event_session /  WHERE venue_id = #{venueId} /    AND deleted = 0 /    AND status <> 'FINISHED' /    AND id <> #{excludeSessionId}      -- 修改场次时排除自己 /    AND start_time < #{endTime} /    AND end_time   > #{startTime}; / -- 结果 > 0 → 冲突，返回 30006，并在 data 中带回冲突场次信息 / -- 该查询命中 idx_session_venue_time (venue_id, start_time, end_time)
+===== TABLE 62 rows=6 =====
+改动项 | 允许条件 | 原因
+title | 无条件 | 仅展示用
+startTime / endTime | booked = 0 | 已有人报名时改时间会让报名人的票失效，必须走「关场 + 新建场次」
+venueId | booked = 0 且通过冲突检测 | 同上
+capacity | 新值 ≥ booked 且 ≥ 该场次票种 total_stock 之和 | 容量不能小于已分配票量，否则库存上限约束失效
+status | OPEN ↔ CLOSED | 关闭不影响已报名，只拒绝新报名
+===== TABLE 63 rows=1 =====
+-- 容量调整必须用条件更新，避免与报名并发时把容量改到小于 booked / UPDATE event_session /    SET capacity = #{newCapacity}, version = version + 1 /  WHERE id = #{id} AND booked <= #{newCapacity} AND deleted = 0; / -- 影响 0 行 → 说明期间有人报名，返回 30002 并提示当前已报名数
+===== TABLE 64 rows=9 =====
+列 | 约束 / 默认 | 业务说明
+event_id | NOT NULL、idx_session_event、fk_session_event | 外键保证场次不挂在虚构活动上
+venue_id | 可空、idx_session_venue_time 首列、fk_session_venue | 线上活动为 NULL，外键自动跳过检查；冲突检测走复合索引首列
+venue_name | 可空 | 冗余，列表与详情免 JOIN
+capacity | NOT NULL DEFAULT 0 | 场次总名额
+booked | NOT NULL DEFAULT 0、ck_session_booked | 已报名人数，CHECK 保证 0 ≤ booked ≤ capacity，防负值与超卖双保险
+status | NOT NULL DEFAULT 'OPEN' | OPEN / CLOSED / FINISHED
+version | NOT NULL DEFAULT 0 | 乐观锁；每次扣名额 version+1
+deleted | NOT NULL DEFAULT 0 | 逻辑删除
+===== TABLE 65 rows=1 =====
+-- 报名时的名额扣减（与库存扣减同一事务） / UPDATE event_session /    SET booked = booked + 1, version = version + 1 /  WHERE id = #{sessionId} /    AND version = #{version}          -- 乐观锁；也可省略，改为纯条件更新 /    AND booked < capacity /    AND status = 'OPEN' /    AND deleted = 0; / -- 影响 0 行 → 名额已满或并发冲突，回滚整个报名事务并返回 30007 / 40002
+===== TABLE 66 rows=8 =====
+功能点 | 说明 | 优先级
+场次下票种列表 | 返回价格、库存、售卖窗口、状态 | P0
+创建票种 | 配置名称、类型、价格、总库存、售卖时间、是否可退 | P0
+修改票种 | 改名称、价格、售卖窗口、可退标记 | P0
+调整库存 | 增减库存并写审计日志；不允许减到低于已售数量 | P0
+下架 / 上架 | OFFLINE 后不能再报名，已报名不受影响 | P1
+实时余量查询 | 供详情页与智能体工具调用 | P0
+售罄标记 | available_stock 归零时更新 status=SOLD_OUT；再次加库存时恢复 ON_SALE | P2
+===== TABLE 67 rows=8 =====
+# | 方法 | URL | 说明 | 权限
+1 | GET | /api/sessions/{sessionId}/ticket-types | 场次下的票种列表 | 匿名（公开活动）
+2 | GET | /api/ticket-types/{id} | 票种详情 | 匿名（公开活动）
+3 | POST | /api/sessions/{sessionId}/ticket-types | 创建票种 | ORGANIZER 本人 / ADMIN
+4 | PUT | /api/ticket-types/{id} | 修改票种 | ORGANIZER 本人 / ADMIN
+5 | POST | /api/ticket-types/{id}/stock | 增减库存（留审计） | ORGANIZER 本人 / ADMIN
+6 | PATCH | /api/ticket-types/{id}/status | 上架 / 下架 | ORGANIZER 本人 / ADMIN
+7 | GET | /api/ticket-types/{id}/availability | 实时余量与可售判断 | 登录
+===== TABLE 68 rows=7 =====
+参数 | 类型 | 必填 | 校验规则
+name | string | 是 | ≤64，同一场次内不重名（Service 校验）
+type | string | 是 | FREE / PAID / REALNAME
+price | decimal | 是 | ≥0，两位小数；type=FREE 时必须为 0.00
+totalStock | int | 是 | ≥1；创建后 availableStock 初始等于 totalStock
+saleStart / saleEnd | datetime | 否 | 同时为空表示立即开售、不设停售；填写时 saleStart < saleEnd
+refundable | tinyint | 否 | 默认 1；免费票也可设为不可退
+===== TABLE 69 rows=1 =====
+// 请求 / POST /api/sessions/31/ticket-types / { "name": "VIP 票", "type": "PAID", "price": 68.00, "totalStock": 20, /   "saleStart": "2026-12-10 10:00:00", "saleEnd": "2026-12-20 18:00:00", "refundable": 1 } /   / // 成功 / { "code": 0, "message": "创建成功", "data": { "id": 52, "availableStock": 20 } } /   / // 库存总量超过场次容量 / { "code": 40006, "message": "票种库存总量（260）超过场次名额（200）", "data": null }
+===== TABLE 70 rows=1 =====
+-- ① 扣减（报名 / 下单）：影响行数 0 即售罄 / UPDATE ticket_type /    SET available_stock = available_stock - 1 /  WHERE id = #{ticketTypeId} /    AND available_stock >= 1 /    AND deleted = 0; / -- 影响 1 行 → 扣减成功；影响 0 行 → 抛 40002，事务回滚 /   / -- ② 回滚（取消 / 退票 / 关单）：不会超过总库存 / UPDATE ticket_type /    SET available_stock = available_stock + 1 /  WHERE id = #{ticketTypeId} /    AND available_stock < total_stock /    AND deleted = 0; / -- WHERE 里的 available_stock < total_stock 与 ck_ticket_stock_upper 双重保险， / -- 防止重复回滚把余票刷到比总库存还多（变相凭空造票） /   / -- ③ 增减（运营调库存）：一次加 N 张，同样不允许越过 total_stock / UPDATE ticket_type /    SET total_stock = total_stock + #{delta}, /        available_stock = available_stock + #{delta} /  WHERE id = #{ticketTypeId} /    AND available_stock + #{delta} >= 0 /    AND total_stock + #{delta} >= 0;
+===== TABLE 71 rows=1 =====
+// 请求：delta 为正加库存、为负减库存；reason 必填，用于审计 / { "delta": 20, "reason": "主办方追加 VIP 区座位" } /   / // 成功 / { "code": 0, "message": "库存调整成功", /   "data": { "id": 52, "totalStock": 40, "availableStock": 40 } } /   / // 减少量超过剩余库存 / { "code": 40002, "message": "可用库存不足，当前仅剩 8 张", "data": null }
+===== TABLE 72 rows=1 =====
+{ "code": 0, "message": "OK", /   "data": { /     "ticketTypeId": 52, "name": "VIP 票", "price": "68.00", /     "availableStock": 20, "totalStock": 20, /     "onSale": true,              // status=ON_SALE 且 available_stock>0 且在售卖窗口内 /     "reason": null,              // onSale=false 时说明原因：已售罄 / 未开售 / 已停售 / 已下架 /     "saleStart": "2026-12-10 10:00:00", "saleEnd": "2026-12-20 18:00:00" /   } }
+===== TABLE 73 rows=11 =====
+列 | 约束 / 索引 | 业务说明
+event_id / session_id | NOT NULL、idx_ticket_event、idx_ticket_session、fk_ticket_event、fk_ticket_session | 双外键保证票种同时挂在真实的活动与场次上；挂错场次就是超卖事故
+name | VARCHAR(64) NOT NULL | 同一场次内不重名（Service 校验，未建唯一索引）
+type | NOT NULL DEFAULT 'FREE' | FREE / PAID / REALNAME，决定报名走哪条链路
+price | DECIMAL(10,2) NOT NULL DEFAULT 0.00 | 定点数存金额；免费票存 0.00 而不是 NULL，避免金额计算判空
+total_stock | NOT NULL DEFAULT 0 | 总库存；可用 SQL ③ 调整
+available_stock | NOT NULL DEFAULT 0、ck_ticket_stock(≥0)、ck_ticket_stock_upper(≤total_stock) | 全系统库存真源；两条 CHECK 把余票锁在 [0, total_stock] 区间
+sale_start / sale_end | 可空 | 未到点不能下单，过期不能下单；为空表示不限制
+refundable | NOT NULL DEFAULT 1 | 1 可退；退票校验读它
+status | NOT NULL DEFAULT 'ON_SALE' | ON_SALE / SOLD_OUT / OFFLINE；仅供展示与下架拦截，售罄判断以 available_stock 为准
+deleted | NOT NULL DEFAULT 0 | 逻辑删除；已产生报名的票种不允许删除，只能下架
+===== TABLE 74 rows=11 =====
+功能点 | 说明 | 优先级
+提交报名（免费/实名票） | 事务内校验 → 扣库存 → 扣名额 → 写报名 → 生成票码 → 发通知 | P0
+我的票夹 | 按状态分页查看本人报名，含活动、场次、票种、票码 | P0
+报名详情 | 本人可见；组织者与管理员可查本活动下的报名 | P0
+电子票二维码 | 返回二维码内容与 PNG 图片（ZXing 生成） | P0
+取消报名 | 校验可取消状态 → 回滚库存与名额 → 置 CANCELLED → 发通知 | P0
+活动报名名单 | 组织者按场次、状态分页查看，手机号脱敏 | P0
+重复报名拦截 | 靠 uk_reg_user_active_session，并发安全 | P0
+幂等提交 | 靠 uk_reg_idempotency，重复提交返回首次结果 | P0
+报名截止校验 | 场次已开始、活动已结束、场次已关闭都拒绝 | P0
+付费票转报名 | 供订单模块内部调用，不对外暴露接口 | P0
+===== TABLE 75 rows=9 =====
+# | 方法 | URL | 说明 | 权限
+1 | POST | /api/registrations | 提交报名（免费/实名票），需幂等键 | PARTICIPANT / ORGANIZER
+2 | GET | /api/registrations/my | 我的票夹 | 登录
+3 | GET | /api/registrations/{id} | 报名详情 | 本人 / 组织者 / ADMIN
+4 | GET | /api/registrations/{id}/ticket | 电子票信息（票面 + 二维码内容） | 本人 / 组织者 / ADMIN
+5 | GET | /api/registrations/{id}/qrcode | 二维码 PNG 图片 | 本人 / 组织者 / ADMIN
+6 | POST | /api/registrations/{id}/cancel | 取消报名并释放名额 | 本人 / ADMIN
+7 | GET | /api/events/{eventId}/registrations | 活动报名名单 | ORGANIZER 本人 / ADMIN
+8 | GET | /api/registrations/{id}/checkin-record | 该票的核验记录 | 本人 / ORGANIZER / ADMIN
+===== TABLE 76 rows=7 =====
+位置 | 参数 | 类型 | 必填 | 说明
+Header | Idempotency-Key | string | 是 | UUID，前端每次点击生成；重试复用同一个值
+Header | Authorization | string | 是 | Bearer 令牌
+Body | sessionId | long | 是 | 报名场次
+Body | ticketTypeId | long | 是 | 票种；必须属于该场次
+Body | realName | string | 否 | 实名票必填，用于现场对证件
+Body | studentNo | string | 否 | 实名票必填
+===== TABLE 77 rows=1 =====
+// 请求 / POST /api/registrations / Idempotency-Key: 3f2a9c1e-7b44-4a11-9c2d-6f0e5b8a1d33 / { "sessionId": 31, "ticketTypeId": 51 } /   / // 成功（HTTP 200） / { /   "code": 0, "message": "报名成功", /   "data": { /     "id": 208, /     "registrationNo": "R20261213000208", /     "ticketCode": "EVT7K3M9Q2XB5N8P4", /     "eventId": 21, "eventTitle": "人工智能前沿讲座", /     "sessionId": 31, "sessionTitle": "第一场 19:00", /     "sessionStartTime": "2026-12-20 19:00:00", /     "ticketTypeId": 51, "ticketTypeName": "普通票", /     "amount": "0.00", "status": "REGISTERED", /     "createdAt": "2026-12-13 20:40:12" /   } / } /   / // 已报名该场次（唯一键冲突，已被 Service 前置查询或兜底捕获） / { "code": 50001, "message": "你已报名该场次，无需重复报名", "data": null } /   / // 已售罄 / { "code": 40002, "message": "该票种已售罄", "data": null } /   / // 付费票走错了接口 / { "code": 40007, "message": "该票种需通过订单支付后获得电子票", "data": { "orderPath": "/api/orders" } }
+===== TABLE 78 rows=4 =====
+字段 | 格式 | 示例 | 要求
+registration_no | R + yyyyMMdd + 6 位日内序号 | R20261213000208 | 唯一（uk_reg_no）；展示用，可读性好，便于口头报单
+ticket_code | EVT + 12 位 Base32（去掉 0/O/1/I） | EVT7K3M9Q2XB5N8 | 唯一（uk_reg_ticket_code）；二维码内容；不含用户 id、姓名、学号、场次
+二维码内容 | 纯 ticket_code 字符串 | EVT7K3M9Q2XB5N8 | 不拼接 URL、不拼 JSON，减少扫码端解析失败面
+===== TABLE 79 rows=4 =====
+参数 | 类型 | 必填 | 说明
+status | string | 否 | REGISTERED / CHECKED_IN / CANCELLED / REFUNDED；不传返回全部
+scope | string | 否 | upcoming（未开始，默认）/ past（已结束）/ all
+page / size | — | 否 | 分页，默认 10
+===== TABLE 80 rows=1 =====
+{ "code": 0, "message": "OK", /   "data": { "records": [ /     { "id": 208, "registrationNo": "R20261213000208", /       "eventId": 21, "eventTitle": "人工智能前沿讲座", "coverUrl": "/static/202612/ai.png", /       "sessionId": 31, "sessionTitle": "第一场 19:00", /       "venueName": "学术报告厅", "startTime": "2026-12-20 19:00:00", /       "ticketTypeName": "普通票", "amount": "0.00", /       "status": "REGISTERED", "checkInTime": null, /       "canCancel": true, "canCheckIn": false } /   ], "total": 3, "page": 1, "size": 10, "pages": 1 } }
+===== TABLE 81 rows=1 =====
+{ "code": 0, "message": "OK", /   "data": { /     "registrationId": 208, /     "registrationNo": "R20261213000208", /     "ticketCode": "EVT7K3M9Q2XB5N8P4", /     "holderName": "张*",                 // 脱敏，仅显示姓 /     "eventTitle": "人工智能前沿讲座", /     "sessionTitle": "第一场 19:00", /     "venueName": "学术报告厅", /     "startTime": "2026-12-20 19:00:00", /     "endTime": "2026-12-20 20:30:00", /     "ticketTypeName": "普通票", /     "status": "REGISTERED", /     "notice": "请提前 15 分钟入场，需携带校园卡", /     "qrcodeUrl": "/api/registrations/208/qrcode" /   } }
+===== TABLE 82 rows=1 =====
+// 成功 / { "code": 0, "message": "已取消报名", /   "data": { "id": 208, "status": "CANCELLED", "releasedStock": true, "releasedSeat": true } } /   / // 已签到不可取消 / { "code": 50003, "message": "已签到的票不支持取消", "data": null } /   / // 付费票应走退票 / { "code": 50004, "message": "付费票请通过订单申请退款", "data": { "orderId": 77 } }
+===== TABLE 83 rows=5 =====
+参数 | 类型 | 必填 | 说明
+sessionId | long | 否 | 按场次筛选；不传则整个活动
+status | string | 否 | 按状态筛选，命中 idx_reg_status
+keyword | string | 否 | 报名单号 / 票码 / 姓名模糊匹配
+page / size | — | 否 | 分页
+===== TABLE 84 rows=1 =====
+-- 事务内的关键 SQL 序列（简化） / START TRANSACTION; /   / UPDATE ticket_type /    SET available_stock = available_stock - 1 /  WHERE id = 51 AND available_stock >= 1 AND deleted = 0; / -- affected = 0 → ROLLBACK, 抛 40002 /   / UPDATE event_session /    SET booked = booked + 1, version = version + 1 /  WHERE id = 31 AND booked < capacity AND status = 'OPEN' AND deleted = 0; / -- affected = 0 → ROLLBACK, 抛 30007 /   / INSERT INTO registration /   (registration_no, ticket_code, user_id, event_id, session_id, ticket_id, /    quantity, amount, status, idempotency_key) / VALUES /   ('R20261213000208', 'EVT7K3M9Q2XB5N8', 15, 21, 31, 51, /    1, 0.00, 'REGISTERED', '3f2a9c1e-...'); / -- 唯一键冲突 → ROLLBACK, 按索引名映射 50001 / 幂等返回 /   / INSERT INTO notice (user_id, event_id, type, title, content) / VALUES (15, 21, 'REGISTER_SUCCESS', '报名成功', '你已成功报名「人工智能前沿讲座」第一场 19:00'); /   / COMMIT;
+===== TABLE 85 rows=1 =====
+-- 取消报名（同一事务） / UPDATE registration /    SET status = 'CANCELLED', cancelled_at = NOW(), version = version + 1 /  WHERE id = #{id} AND user_id = #{currentUserId} /    AND status = 'REGISTERED' AND deleted = 0; / -- affected = 0 → 说明状态已变（已签到 / 已取消）或不属于本人，返回 50003 /   / UPDATE event_session /    SET booked = booked - 1, version = version + 1 /  WHERE id = #{sessionId} AND booked > 0; /   / UPDATE ticket_type /    SET available_stock = available_stock + 1 /  WHERE id = #{ticketTypeId} AND available_stock < total_stock; /   / DELETE 不用：registration 保留记录，status 变 CANCELLED / -- active_session 生成列自动变 NULL，uk_reg_user_active_session 释放， / -- 该用户可在同一场次重新报名
+===== TABLE 86 rows=5 =====
+动作 | 判定条件 | 不满足时的提示
+可取消 | status = REGISTERED；场次 start_time > NOW()；票种 refundable=1（付费票还需看订单状态）；距开场 > 2 小时（可配置） | 已签到不可取消 / 开场前 2 小时停止取消 / 该票不支持退款
+可签到 | status = REGISTERED；NOW() 落在 [start_time - 60min, end_time] 区间内 | 未到入场时间 / 场次已结束
+可查看二维码 | status IN (REGISTERED, CHECKED_IN) | 该票已取消，二维码已失效
+可退票 | status = REGISTERED 且未签到；票种 refundable=1；场次未开始 | 已使用或已超时的票不支持退票
+===== TABLE 87 rows=12 =====
+列 | 约束 / 索引 | 业务说明
+registration_no | NOT NULL、uk_reg_no | 对外单号
+ticket_code | NOT NULL、uk_reg_ticket_code | 二维码内容，全局唯一；一张票一个码
+user_id / event_id / session_id / ticket_id | NOT NULL、idx_reg_user、idx_reg_event、idx_reg_status | 四条主链路关联刻意不加外键：每次 INSERT 都要给父行加共享锁，会与扣库存的排他锁抢同一行（详见 17.3 节）
+quantity | NOT NULL DEFAULT 1、ck_reg_quantity_one | 固定为 1，配合票码保证一人一码一人入场
+amount | DECIMAL(10,2) NOT NULL DEFAULT 0.00 | 实付金额；免费票为 0.00
+status | NOT NULL DEFAULT 'REGISTERED' | REGISTERED / CHECKED_IN / CANCELLED / REFUNDED
+idempotency_key | 可空、uk_reg_idempotency | 幂等键；为空时不参与唯一比较，因此可空是必须的
+check_in_time / cancelled_at | 可空 | 未签到时为 NULL，而不是填 1970-01-01 这类假时间
+version | NOT NULL DEFAULT 0 | 防「签到」与「取消」并发覆盖
+active_session | 生成列 STORED、(user_id, active_session) 唯一 | 有效报名占位；取消后变 NULL 释放唯一约束
+deleted | NOT NULL DEFAULT 0 | 逻辑删除；取消不用 deleted，用 status
+===== TABLE 88 rows=10 =====
+功能点 | 说明 | 优先级
+创建订单 | 校验票种与售卖窗口 → 扣库存 → 占名额 → 写订单与明细 → 写 expire_time | P0
+我的订单 | 按状态分页查看本人订单 | P0
+订单详情 | 含明细快照与支付流水 | P0
+发起模拟支付 | 生成 payment_record 并模拟成功；成功后生成报名与电子票 | P0
+支付回调 | 幂等接收第三方/模拟回调，重复回调不产生第二条成功流水 | P0
+取消订单 | 仅 PENDING 可取消，回滚库存与名额 | P0
+超时关单 | 定时任务扫描 PENDING 且已过 expire_time，关单并回滚 | P0
+退款 | PAID 且未使用的票可退，回滚库存、名额与票状态 | P0
+订单号与流水号 | 对外唯一、可读、不暴露自增 id | P1
+===== TABLE 89 rows=9 =====
+# | 方法 | URL | 说明 | 权限
+1 | POST | /api/orders | 付费票下单，占库存 | 登录
+2 | GET | /api/orders/my | 我的订单 | 登录
+3 | GET | /api/orders/{id} | 订单详情（含明细与流水） | 本人 / ADMIN
+4 | POST | /api/orders/{id}/pay | 发起并完成模拟支付 | 本人
+5 | POST | /api/payments/callback | 支付结果回调（幂等） | 内网 / 模拟放行
+6 | POST | /api/orders/{id}/cancel | 取消未支付订单 | 本人 / ADMIN
+7 | POST | /api/orders/{id}/refund | 申请退款（模拟即时通过） | 本人 / ADMIN
+8 | GET | /api/orders/{id}/payments | 订单支付流水列表 | 本人 / ADMIN
+===== TABLE 90 rows=1 =====
+// 请求 / POST /api/orders / Idempotency-Key: 9b1d4f7a-2c65-4e88-b0a3-1f7d9e2c4b60 / { "sessionId": 31, "ticketTypeId": 52 } /   / // 成功 / { "code": 0, "message": "下单成功，请在 15 分钟内完成支付", /   "data": { /     "id": 77, "orderNo": "O20261213220077", /     "eventId": 21, "eventTitle": "人工智能前沿讲座", /     "sessionId": 31, "ticketTypeId": 52, "ticketTypeName": "VIP 票", /     "amount": "68.00", "status": "PENDING", /     "expireTime": "2026-12-13 21:05:00", /     "serverTime": "2026-12-13 20:50:00" /   } } /   / // 已有进行中的订单 / { "code": 60002, "message": "你有一笔待支付订单，请先完成或取消", /   "data": { "orderId": 76, "expireTime": "2026-12-13 20:58:00" } }
+===== TABLE 91 rows=6 =====
+校验项 | 口径 | 错误码
+活动与场次 | 活动 PUBLISHED 且未删除；场次 OPEN；start_time > NOW() | 30002 / 30007 / 30008
+票种 | 属于该场次；status = ON_SALE；type = PAID；在售卖窗口内 | 40005 / 40004 / 40007 / 40003
+重复下单 | uk_order_user_active_session：同用户同场次只能有一笔 PENDING/PAID 订单 | 60002
+库存 | 原子扣减，影响行数 0 → 售罄 | 40002
+名额 | 原子占位，影响行数 0 → 名额满 | 40002 / 30007
+===== TABLE 92 rows=1 =====
+INSERT INTO ticket_order /   (order_no, user_id, event_id, session_id, amount, status, expire_time) / VALUES /   ('O20261213220077', 15, 21, 31, 68.00, 'PENDING', DATE_ADD(NOW(), INTERVAL 15 MINUTE)); /   / INSERT INTO order_item /   (order_id, ticket_id, ticket_name, quantity, unit_price, subtotal) / VALUES /   (77, 52, 'VIP 票', 1, 68.00, 68.00);
+===== TABLE 93 rows=1 =====
+{ "code": 0, "message": "支付成功", /   "data": { /     "orderId": 77, "orderNo": "O20261213220077", "status": "PAID", /     "payTime": "2026-12-13 20:52:31", "paymentNo": "P20261213205231001", /     "registration": { "id": 209, "registrationNo": "R20261213000209", /                       "ticketCode": "EVT8M2N6R4TC9W1Z5", "status": "REGISTERED" } /   } }
+===== TABLE 94 rows=1 =====
+// 请求（模拟第三方回调） / { "orderNo": "O20261213220077", "paymentNo": "P20261213205231001", /   "idempotencyKey": "cb-9f1c2d3e-4a5b-6c7d-8e9f-0a1b2c3d4e5f", /   "amount": 68.00, "success": true, "channel": "MOCK", /   "sign": "模拟签名" } /   / // 首次回调 / { "code": 0, "message": "OK", "data": { "duplicated": false, "orderId": 77 } } /   / // 重复回调（幂等键冲突） / { "code": 0, "message": "OK", "data": { "duplicated": true, "orderId": 77 } } /   / // 金额不符 / { "code": 60005, "message": "支付金额与订单金额不一致", "data": null }
+===== TABLE 95 rows=1 =====
+UPDATE ticket_order /    SET status = 'CANCELLED' /  WHERE id = #{id} AND user_id = #{currentUserId} AND status = 'PENDING'; / -- affected = 0 → 非 PENDING 或不属于本人，返回 60002 /   / -- 随后回补（同一事务） / UPDATE event_session SET booked = booked - 1 WHERE id = #{sessionId} AND booked > 0; / UPDATE ticket_type /    SET available_stock = available_stock + 1 /  WHERE id = #{ticketTypeId} AND available_stock < total_stock;
+===== TABLE 96 rows=6 =====
+校验项 | 条件 | 错误码
+订单状态 | status = 'PAID' | 60002
+报名状态 | registration.status = 'REGISTERED'（未签到） | 50003 / 50004
+票种可退 | ticket_type.refundable = 1 | 50004
+时间窗 | 场次 start_time > NOW()（已开场不退） | 50004
+重复退款 | payment_record 已有一条 REFUNDED 流水则拒绝 | 60002
+===== TABLE 97 rows=1 =====
+-- 退款事务（顺序固定） / UPDATE ticket_order   SET status = 'REFUNDED' WHERE id = ? AND status = 'PAID'; / UPDATE registration   SET status = 'REFUNDED', cancelled_at = NOW() /                       WHERE id = ? AND status = 'REGISTERED'; / UPDATE payment_record SET status = 'REFUNDED' /                       WHERE order_id = ? AND status = 'SUCCESS'; / UPDATE ticket_type    SET available_stock = available_stock + 1 /                       WHERE id = ? AND available_stock < total_stock; / UPDATE event_session  SET booked = booked - 1 WHERE id = ? AND booked > 0; / INSERT INTO audit_log (operator_id, action, target_type, target_id, detail) / VALUES (?, 'TICKET_REFUND', 'ORDER', ?, '退款 68.00 元，原因：用户申请');
+===== TABLE 98 rows=1 =====
+[学生] 1. GET  /api/ticket-types/52/availability     → 确认有票 /        2. POST /api/orders                           → orderId，15 分钟倒计时开始 /        3. POST /api/orders/77/pay                    → 支付成功，返回 ticketCode /        4. GET  /api/registrations/my                 → 票夹出现新票 / [定时] 若 15 分钟未支付： /        5. OrderExpireTask 扫描 status='PENDING' AND expire_time < NOW() /        6. 逐单：置 EXPIRED → 回补库存与名额 → 发通知 / [现场] 7. 核验员扫码 → M8 → 状态变 CHECKED_IN / [售后] 8. POST /api/orders/77/refund                → 退款并回补
+===== TABLE 99 rows=5 =====
+字段 | 格式 | 示例 | 说明
+order_no | O + yyyyMMddHHmm + 4 位序号 | O20261213220077 | uk_order_no；按时间可排序，便于对账
+payment_no | P + yyyyMMddHHmmss + 3 位序号 | P20261213205231001 | uk_pay_no；同一订单可有多个（失败重试）
+amount | DECIMAL(10,2) | 68.00 | 全程 BigDecimal；JSON 出参为字符串，避免 JS 精度丢失
+subtotal | DECIMAL(10,2) | 68.00 | unit_price × quantity 的结果，落库存储而非计算列
+===== TABLE 100 rows=11 =====
+表.列 | 约束 / 索引 | 业务说明
+ticket_order.order_no | NOT NULL、uk_order_no | 对外订单号
+ticket_order.registration_id | 可空、uk_order_registration、fk_order_registration | 支付成功后回填；为空表示未支付。唯一键保证一报名一订单，允许多个 NULL 支持多笔未支付订单
+ticket_order.status | NOT NULL DEFAULT 'PENDING'、idx_order_status_expire | PENDING / PAID / CANCELLED / REFUNDED / EXPIRED；复合索引专供定时关单
+ticket_order.active_session | 生成列 STORED、(user_id, active_session) 唯一 | PENDING/PAID 时占位，结束后为 NULL，允许重新下单
+ticket_order.expire_time | 可空 | 超时关单依据；下单时写 NOW()+15 分钟
+order_item.order_id | NOT NULL、uk_item_order、fk_item_order | 唯一键即索引，一单一明细
+order_item.ticket_name / unit_price | NOT NULL | 成交快照，退款按此计算
+payment_record.status | NOT NULL、idx_pay_status_paid | PENDING / SUCCESS / FAILED / REFUNDED
+payment_record.active_order | 生成列 STORED、uk_pay_active_order | SUCCESS/REFUNDED 时占位，保证一单最多一条成功流水
+payment_record.idempotency_key | NOT NULL、uk_pay_idem | 回调幂等键
+===== TABLE 101 rows=9 =====
+功能点 | 说明 | 优先级
+扫码核验 | 输入票码与场次，返回结果码与提示文案 | P0
+重复核验拦截 | 同一票第二次扫描返回 DUPLICATE，不重复改动报名状态 | P0
+场次校验 | 票不属于当前场次返回 WRONG_SESSION | P0
+时间窗校验 | 开场前 60 分钟至场次结束之外返回 EXPIRED | P0
+核验记录查询 | 按场次、结果分页查看扫码记录 | P1
+到场统计 | 报名数、签到数、到场率、票种分布 | P0
+名单导出 | 按活动导出 CSV，含签到状态与时间 | P1
+手动补签 | 为无法扫码的用户人工签到，留审计 | P2
+===== TABLE 102 rows=6 =====
+# | 方法 | URL | 说明 | 权限
+1 | POST | /api/checkin/scan | 扫码核验 | CHECKER / ORGANIZER 本人 / ADMIN
+2 | GET | /api/checkin/records | 核验记录分页查询 | CHECKER / ORGANIZER / ADMIN
+3 | GET | /api/checkin/statistics | 活动或场次到场统计 | ORGANIZER 本人 / CHECKER / ADMIN
+4 | GET | /api/checkin/export | 导出签到名单 CSV | ORGANIZER 本人 / ADMIN
+5 | POST | /api/checkin/manual | 手动补签 | ORGANIZER 本人 / ADMIN
+===== TABLE 103 rows=4 =====
+参数 | 类型 | 必填 | 说明
+ticketCode | string | 是 | 扫码得到的原始内容，≤64
+sessionId | long | 是 | 当前检票口对应的场次；核验员进入页面时选定
+deviceInfo | string | 否 | 如「iPad-Safari」「Redmi-Note12-Chrome」，≤128
+===== TABLE 104 rows=1 =====
+// 成功 / { "code": 0, "message": "核验成功，请入场", /   "data": { "result": "SUCCESS", "registrationId": 208, /             "holderName": "张*", "ticketTypeName": "普通票", /             "sessionTitle": "第一场 19:00", "checkInTime": "2026-12-20 18:52:10" } } /   / // 重复核验 / { "code": 70002, "message": "该票已于 18:52 核验入场", /   "data": { "result": "DUPLICATE", "registrationId": 208, /             "firstCheckInTime": "2026-12-20 18:52:10" } } /   / // 无效码 / { "code": 70001, "message": "票码无效，请核对", /   "data": { "result": "INVALID" } } /   / // 场次不符 / { "code": 70003, "message": "该票属于「第二场 21:10」，不属于当前场次", /   "data": { "result": "WRONG_SESSION", "actualSessionId": 32 } } /   / // 不在入场时间窗 / { "code": 70004, "message": "未到入场时间，最早 18:00 可入场", /   "data": { "result": "EXPIRED", "allowedFrom": "2026-12-20 18:00:00" } }
+===== TABLE 105 rows=9 =====
+步骤 | 判断 | 结果 | 是否写记录 | registrationId
+1 | ticket_code 查不到（deleted=0） | INVALID / 70001 | 写 | NULL
+2 | registration.status = CANCELLED 或 REFUNDED | INVALID / 70005 | 写 | NULL（不占唯一键）
+3 | registration.session_id ≠ 请求 sessionId | WRONG_SESSION / 70003 | 写 | NULL
+4 | now < start_time - 60min 或 now > end_time | EXPIRED / 70004 | 写 | NULL
+5 | status = CHECKED_IN 或 check_in_time 非空 | DUPLICATE / 70002 | 写 | NULL
+6 | 条件更新影响 0 行（并发下已被他人签到） | DUPLICATE / 70002 | 写 | NULL
+7 | 条件更新影响 1 行且插入成功 | SUCCESS / 0 | 写 | 报名 id
+8 | 插入撞 uk_checkin_registration（极端并发） | DUPLICATE / 70002 | 插入失败则不写 | —
+===== TABLE 106 rows=1 =====
+-- 核验事务 / START TRANSACTION; /   / UPDATE registration /    SET status = 'CHECKED_IN', check_in_time = NOW(), version = version + 1 /  WHERE id = #{registrationId} AND status = 'REGISTERED' AND deleted = 0; / -- affected = 1 → 成功；affected = 0 → 已被签到 /   / INSERT INTO check_in_record /   (ticket_code, registration_id, session_id, checker_id, result, message, device_info) / VALUES /   (#{ticketCode}, #{registrationId}, #{sessionId}, #{checkerId}, 'SUCCESS', '核验成功', #{deviceInfo}); / -- 撞 uk_checkin_registration → 回滚状态更新，按 DUPLICATE 处理 /   / COMMIT;
+===== TABLE 107 rows=1 =====
+GET /api/checkin/statistics?eventId=21 /   / { "code": 0, "message": "OK", /   "data": { /     "eventId": 21, "eventTitle": "人工智能前沿讲座", /     "registrationCount": 186,        // 有效报名（REGISTERED + CHECKED_IN） /     "checkInCount": 152,             // 已签到 /     "attendanceRate": "81.72",       // 到场率，字符串两位小数 /     "cancelledCount": 12, /     "refundedCount": 3, /     "bySession": [ /       { "sessionId": 31, "title": "第一场 19:00", "capacity": 200, "booked": 120, /         "registrationCount": 118, "checkInCount": 101, "attendanceRate": "85.59" } /     ], /     "byTicketType": [ /       { "ticketTypeId": 51, "name": "普通票", "registrationCount": 98, "checkInCount": 84 }, /       { "ticketTypeId": 52, "name": "VIP 票", "registrationCount": 20, "checkInCount": 17 } /     ] /   } }
+===== TABLE 108 rows=1 =====
+SELECT /     SUM(CASE WHEN r.status IN ('REGISTERED','CHECKED_IN') THEN 1 ELSE 0 END) AS registration_count, /     SUM(CASE WHEN r.status = 'CHECKED_IN' THEN 1 ELSE 0 END)                      AS check_in_count, /     SUM(CASE WHEN r.status = 'CANCELLED' THEN 1 ELSE 0 END)                       AS cancelled_count /   FROM registration r /  WHERE r.event_id = #{eventId} AND r.deleted = 0;
+===== TABLE 109 rows=8 =====
+列 | 约束 / 索引 | 业务说明
+ticket_code | NOT NULL、idx_checkin_ticket | 原样留存，即使码是伪造的也能查到
+registration_id | 可空、uk_checkin_registration | 成功记录唯一；失败记录为 NULL，允许多条
+session_id | 可空、idx_checkin_session | 扫码时选定的场次
+checker_id | NOT NULL | 执行核验的人；不加外键，避免账号被清理后写不进去
+result | NOT NULL | SUCCESS / DUPLICATE / INVALID / EXPIRED / WRONG_SESSION
+message | 可空 | 给核验员看的提示文案，与 result 一一对应
+device_info | 可空 | 设备标识，用于纠纷追溯
+===== TABLE 110 rows=8 =====
+功能点 | 说明 | 优先级
+我的通知列表 | 含点对点与广播，按时间倒序分页 | P0
+未读数量 | 角标数字 | P0
+标记已读 | 单条已读 | P0
+全部已读 | 批量更新 | P1
+按类型筛选 | 4 种类型过滤 | P1
+广播通知 | 管理员向全部用户发通知 | P2
+开场提醒 | 定时任务扫描 24 小时内开场且未提醒过的报名 | P1
+===== TABLE 111 rows=6 =====
+# | 方法 | URL | 说明 | 权限
+1 | GET | /api/notices | 我的通知列表 | 登录
+2 | GET | /api/notices/unread-count | 未读数量 | 登录
+3 | POST | /api/notices/{id}/read | 标记单条已读 | 本人
+4 | POST | /api/notices/read-all | 全部标记已读 | 登录
+5 | POST | /api/admin/notices/broadcast | 发布广播通知 | ADMIN
+===== TABLE 112 rows=1 =====
+// 列表 / GET /api/notices?type=EVENT_REMINDER&readFlag=0&page=1&size=10 /   / { "code": 0, "message": "OK", /   "data": { "records": [ /       { "id": 901, "type": "REGISTER_SUCCESS", "title": "报名成功", /         "content": "你已成功报名「人工智能前沿讲座」第一场 19:00，请提前 15 分钟入场。", /         "eventId": 21, "readFlag": 0, "createdAt": "2026-12-13 20:40:12" } /     ], "total": 6, "page": 1, "size": 10, "pages": 1 } } /   / // 未读数 / GET /api/notices/unread-count / { "code": 0, "message": "OK", "data": { "unread": 4 } }
+===== TABLE 113 rows=5 =====
+type | 触发时机 | 标题示例 | 跳转
+REGISTER_SUCCESS | 报名成功或支付成功生成报名 | 报名成功 | 报名详情 / 票夹
+EVENT_CHANGED | 活动取消、场次改期、时间变更 | 活动「XX」已取消 | 活动详情
+EVENT_REMINDER | 定时任务：开场前 24 小时 | 「XX」将于明天 19:00 开始 | 电子票
+REFUND | 退款完成 | 退款 ¥68.00 已原路退回 | 订单详情
+===== TABLE 114 rows=7 =====
+功能点 | 说明 | 优先级
+组织者概览 | 活动数、总报名、总签到、待开始场次、近 7 天报名趋势 | P1
+单活动统计 | 报名数、签到数、到场率、票种分布、场次分布 | P0
+报名名单导出 | CSV，含姓名、学号、票种、状态、签到时间 | P1
+平台概览 | 用户数、活动数、报名数、支付总额 | P1
+审计日志查询 | 按动作、操作人、时间范围分页 | P1
+库存与售罄监控 | 按活动列出各票种余量与售罄率 | P2
+===== TABLE 115 rows=7 =====
+# | 方法 | URL | 说明 | 权限
+1 | GET | /api/organizer/overview | 组织者工作台概览 | ORGANIZER
+2 | GET | /api/organizer/events/{id}/statistics | 单活动统计 | ORGANIZER 本人 / ADMIN
+3 | GET | /api/organizer/events/{id}/export | 导出报名名单 CSV | ORGANIZER 本人 / ADMIN
+4 | GET | /api/organizer/events/{id}/stock | 票种余量与售罄率 | ORGANIZER 本人 / ADMIN
+5 | GET | /api/admin/overview | 平台概览 | ADMIN
+6 | GET | /api/admin/audit-logs | 审计日志查询 | ADMIN
+===== TABLE 116 rows=1 =====
+{ "code": 0, "message": "OK", /   "data": { /     "eventCount":  { "draft": 2, "published": 5, "finished": 8, "cancelled": 1 }, /     "registrationCount": 612, /     "checkInCount": 487, /     "attendRate": "79.58", /     "upcomingSessions": [ /       { "sessionId": 41, "eventTitle": "校园歌手大赛决赛", "title": "第一场 19:00", /         "startTime": "2026-12-15 19:00:00", "booked": 180, "capacity": 200 } /     ], /     "trend7d": [ /       { "date": "2026-12-07", "count": 42 }, /       { "date": "2026-12-08", "count": 63 } /     ] /   } }
+===== TABLE 117 rows=1 =====
+-- 近 7 天报名趋势（一条 SQL，按日聚合） / SELECT DATE(created_at) AS d, COUNT(1) AS c /   FROM registration r /   JOIN event_info e ON e.id = r.event_id AND e.organizer_id = #{uid} /  WHERE r.deleted = 0 /    AND r.created_at >= DATE_SUB(CURDATE(), INTERVAL 6 DAY) /  GROUP BY DATE(r.created_at) /  ORDER BY d;
+===== TABLE 118 rows=6 =====
+参数 | 类型 | 必填 | 说明
+action | string | 否 | 如 EVENT_OFFLINE、TICKET_STOCK_ADJUST、TICKET_REFUND、USER_STATUS_CHANGE
+operatorId | long | 否 | 操作人
+targetType | string | 否 | EVENT / ORDER / TICKET_TYPE / USER
+startTime / endTime | datetime | 否 | 时间范围
+page / size | — | 否 | 分页
+===== TABLE 119 rows=7 =====
+指标 | 口径 | 备注
+报名数 | status IN ('REGISTERED','CHECKED_IN') 且 deleted=0 | 不含已取消与已退票
+签到数 | status = 'CHECKED_IN' | 以报名状态为准，与 check_in_record 的 SUCCESS 条数应一致
+到场率 | 签到数 / 报名数 × 100，保留两位 | 分母为 0 返回 "0.00"
+售罄率 | (total_stock - available_stock) / total_stock × 100 | total_stock 为 0 时返回 "0.00"
+支付总额 | SUM(payment_record.amount) WHERE status='SUCCESS' | 不含已退款；退款后该流水变 REFUNDED 自然被排除
+待开始场次 | event_session.start_time > NOW() AND status='OPEN' | 按开始时间升序取前 5
+===== TABLE 120 rows=6 =====
+编号 | 硬边界 | 实现手段
+B1 | 不得编造活动、场次、余票、票种、价格 | 所有事实性数据只能来自工具返回；工具返回空集时提示词要求明确回答「没有找到符合条件的活动」，不得举例
+B2 | 不得直接访问数据库，不得拼 SQL | 工具类是唯一的出口，内部调用 Service；Agent 层不注入 Mapper，包结构上物理隔离
+B3 | 有副作用的操作必须先确认 | createRegistration / cancelRegistration 在未确认时只返回待确认摘要（pendingAction），不写库；确认接口是唯一的执行入口
+B4 | 不得信任模型传入的身份 | 工具方法签名里不出现 userId；当前用户始终从 SecurityContext 取
+B5 | 失败必须如实告知 | 工具抛业务异常时转成结构化错误返回给模型，提示词要求「原样告知失败原因，不得改写成成功」
+===== TABLE 121 rows=10 =====
+功能点 | 说明 | 优先级
+多轮对话 | 按 sessionId 维护上下文；同一会话内可连续追问 | P0
+意图识别与条件抽取 | 从自然语言中抽取分类、日期范围、关键词、预算、人数等条件 | P0
+工具选择与串行调用 | 单轮内最多 5 次工具调用，支持「先查活动 → 再查余票 → 再查我的报名」 | P0
+时间冲突识别 | 结合 getMyRegistrations 的返回判断候选活动是否与已报名场次重叠 | P0
+确认卡片 | 返回结构化 pendingAction，前端渲染为可点击的确认卡 | P0
+确认后执行 | 调用 Service 真正创建/取消报名，返回结果与凭证 | P0
+会话历史 | 按 sessionId 拉取历史消息，支持刷新页面后继续 | P1
+工具清单自省 | GET /api/agent/tools 返回工具名与参数说明，供演示与调试 | P2
+流式输出 | SSE 逐字返回，提升演示观感（可选） | P2
+===== TABLE 122 rows=8 =====
+# | 方法 | URL | 说明 | 权限
+1 | POST | /api/agent/chat | 发送消息，返回回答、工具调用轨迹与待确认动作 | 登录
+2 | POST | /api/agent/chat/stream | 同上，SSE 流式返回 | 登录
+3 | POST | /api/agent/actions/{actionId}/confirm | 确认并执行待确认动作 | 本人
+4 | POST | /api/agent/actions/{actionId}/cancel | 放弃待确认动作 | 本人
+5 | GET | /api/agent/sessions/{sessionId}/messages | 拉取会话历史 | 本人
+6 | GET | /api/agent/tools | 工具清单与参数说明 | 登录
+7 | POST | /api/agent/sessions/{sessionId}/reset | 清空会话上下文 | 本人
+===== TABLE 123 rows=4 =====
+参数 | 类型 | 必填 | 说明
+sessionId | string | 是 | 前端生成的会话标识（≤64）；同一会话复用，用于上下文与留痕
+message | string | 是 | 用户输入，≤500 字
+context | object | 否 | 页面上下文，如 { "page": "EVENT_DETAIL", "eventId": 21 }，用于「这场还有票吗」这类指代
+===== TABLE 124 rows=1 =====
+// 请求 / POST /api/agent/chat / { "sessionId": "c-8f21a0", "message": "这周六晚上有什么讲座？我最近报了哪些？", /   "context": { "page": "EVENT_LIST" } } /   / // 响应 / { /   "code": 0, "message": "OK", /   "data": { /     "sessionId": "c-8f21a0", /     "answer": "本周六（12 月 19 日）晚上校内有两场讲座：\n1. 人工智能前沿讲座（19:00，学术报告厅，剩余 136 张免费票）\n2. 量子计算入门（20:00，理科楼 B203，剩余 42 张）\n\n你目前已报名 1 场：12 月 20 日 19:00 的「校园歌手大赛决赛」。上述两场与它不冲突。", /     "toolCalls": [ /       { "name": "searchEvents", "arguments": { "dateFrom": "2026-12-19", "dateTo": "2026-12-19", "category": "LECTURE" }, /         "status": "SUCCESS", "resultCount": 2, "latencyMs": 38 }, /       { "name": "checkTicketAvailability", "arguments": { "sessionId": 31 }, "status": "SUCCESS", "latencyMs": 12 }, /       { "name": "getMyRegistrations", "arguments": {}, "status": "SUCCESS", "resultCount": 1, "latencyMs": 9 } /     ], /     "pendingAction": null, /     "usage": { "promptTokens": 1240, "completionTokens": 268, "latencyMs": 3120 } /   } }
+===== TABLE 125 rows=1 =====
+// 需要确认时的响应（工具未执行，只生成摘要） / { /   "code": 0, "message": "OK", /   "data": { /     "sessionId": "c-8f21a0", /     "answer": "已为你准备好报名信息，请确认：活动「人工智能前沿讲座」、场次「第一场 19:00」（12 月 20 日 19:00，学术报告厅）、票种「普通票」（免费）。确认后我将立即提交报名。", /     "toolCalls": [ /       { "name": "getEventDetails", "arguments": { "eventId": 21 }, "status": "SUCCESS", "latencyMs": 21 }, /       { "name": "checkTicketAvailability", "arguments": { "sessionId": 31, "ticketTypeId": 51 }, "status": "SUCCESS", "latencyMs": 8 }, /       { "name": "createRegistration", "arguments": { "sessionId": 31, "ticketTypeId": 51 }, /         "status": "PENDING_CONFIRM", "latencyMs": 2 } /     ], /     "pendingAction": { /       "actionId": "act-4b71e2c9", /       "type": "CREATE_REGISTRATION", /       "summary": "报名「人工智能前沿讲座」第一场 19:00 · 普通票 · 免费", /       "detail": { "eventId": 21, "eventTitle": "人工智能前沿讲座", /                   "sessionId": 31, "sessionTitle": "第一场 19:00", /                   "startTime": "2026-12-20 19:00:00", /                   "ticketTypeId": 51, "ticketTypeName": "普通票", "amount": "0.00" }, /       "expiresAt": "2026-12-13 20:58:00" /     } /   } }
+===== TABLE 126 rows=1 =====
+// 请求 / { "actionId": "act-4b71e2c9" } /   / // 成功（真正写库） / { "code": 0, "message": "报名成功", /   "data": { "actionId": "act-4b71e2c9", "type": "CREATE_REGISTRATION", /             "result": { "registrationId": 208, "registrationNo": "R20261213000208", /                         "ticketCode": "EVT7K3M9Q2XB5N8P4", "status": "REGISTERED" } } } /   / // 已过期 / { "code": 80003, "message": "待确认操作已失效，请重新发起", "data": null } /   / // 名额在确认期间被别人抢完 / { "code": 40002, "message": "该票种已售罄，报名未成功", "data": null }
+===== TABLE 127 rows=7 =====
+# | 工具名 | 职责 | 调用 Service | 是否需确认
+1 | searchEvents | 按关键词、分类、日期范围查已发布活动，可只返回有余票的 | EventService.searchForAgent | 否
+2 | getEventDetails | 查活动规则、场次、票种与须知 | EventService.getDetailForAgent | 否
+3 | checkTicketAvailability | 实时查场次/票种余量与可售状态 | TicketService.checkAvailability | 否
+4 | getMyRegistrations | 查本人已报名（可限定时间范围），并标出时间冲突 | RegistrationService.listMine | 否
+5 | createRegistration | 创建报名（免费/实名票） | RegistrationService.register | 是
+6 | cancelRegistration | 取消本人报名 | RegistrationService.cancel | 是
+===== TABLE 128 rows=1 =====
+@Tool(description = "按条件搜索已发布的活动。返回活动 id、标题、分类、时间、场地、最低票价、剩余票数。" + /                     "用户提到时间（如本周六、明天晚上）时转换为 dateFrom/dateTo；未提及则留空。") / SearchEventResult searchEvents( /     @ToolParam(description = "关键词，可为空", required = false) String keyword, /     @ToolParam(description = "分类：LECTURE/CONTEST/SHOW/CLUB，可为空", required = false) String category, /     @ToolParam(description = "开始日期 yyyy-MM-dd，可为空", required = false) String dateFrom, /     @ToolParam(description = "结束日期 yyyy-MM-dd，可为空", required = false) String dateTo, /     @ToolParam(description = "是否只返回还有余票的活动", required = false) Boolean onlyAvailable); /   / // 返回结构（精简，最多 10 条） / { /   "total": 2, /   "events": [ /     { "eventId": 21, "title": "人工智能前沿讲座", "category": "LECTURE", /       "startTime": "2026-12-19 19:00:00", "venueName": "学术报告厅", /       "minPrice": "0.00", "remaining": 136, /       "sessions": [ { "sessionId": 31, "title": "第一场 19:00", "startTime": "...", "endTime": "...", "remaining": 136 } ] } /   ], /   "tip": "如需查看详情或报名，请调用 getEventDetails 或 createRegistration" / }
+===== TABLE 129 rows=1 =====
+@Tool(description = "根据活动 id 查询活动详情，包括所有场次、各场次的票种、价格与剩余数量、参与须知。" + /                     "用户询问某场活动的具体安排、能不能退、几点入场时调用。") / EventDetailResult getEventDetails(@ToolParam(description = "活动 id") Long eventId); /   / { /   "eventId": 21, "title": "人工智能前沿讲座", "category": "LECTURE", /   "startTime": "2026-12-20 19:00:00", "endTime": "2026-12-20 21:00:00", /   "venueName": "学术报告厅", "summary": "面向全校的科普讲座", /   "notice": "请提前 15 分钟入场；需携带校园卡；开场后不予退票", /   "status": "PUBLISHED", /   "sessions": [ /     { "sessionId": 31, "title": "第一场 19:00", "startTime": "...", "endTime": "...", /       "remaining": 156, "ticketTypes": [ /         { "ticketTypeId": 51, "name": "普通票", "type": "FREE", "price": "0.00", "availableStock": 136, "onSale": true }, /         { "ticketTypeId": 52, "name": "VIP 票", "type": "PAID", "price": "68.00", "availableStock": 20, "onSale": true } /       ] } ] / }
+===== TABLE 130 rows=1 =====
+@Tool(description = "实时查询某个场次（或某个票种）当前是否还有票。返回剩余数量与是否可售。" + /                     "回答「还有票吗」「能不能报」之前必须先调用本工具，不得凭之前的查询结果推断。") / AvailabilityResult checkTicketAvailability( /     @ToolParam(description = "场次 id") Long sessionId, /     @ToolParam(description = "票种 id，可为空；为空则返回该场次全部票种", required = false) Long ticketTypeId); /   / { /   "sessionId": 31, "sessionStatus": "OPEN", "booked": 44, "capacity": 200, "remaining": 156, /   "ticketTypes": [ /     { "ticketTypeId": 51, "name": "普通票", "availableStock": 136, "onSale": true, "reason": null }, /     { "ticketTypeId": 52, "name": "VIP 票", "availableStock": 0, "onSale": false, "reason": "已售罄" } /   ] / }
+===== TABLE 131 rows=1 =====
+@Tool(description = "查询当前登录用户已报名的活动及场次时间，用于判断时间冲突。userId 由系统注入，不得传参。") / MyRegistrationResult getMyRegistrations( /     @ToolParam(description = "开始日期 yyyy-MM-dd，可为空", required = false) String dateFrom, /     @ToolParam(description = "结束日期 yyyy-MM-dd，可为空", required = false) String dateTo); /   / { /   "count": 1, /   "items": [ /     { "registrationId": 205, "eventId": 18, "eventTitle": "校园歌手大赛决赛", /       "sessionId": 29, "sessionTitle": "决赛场 19:00", /       "startTime": "2026-12-20 19:00:00", "endTime": "2026-12-20 21:30:00", /       "status": "REGISTERED" } ] / }
+===== TABLE 132 rows=1 =====
+@Tool(description = "为当前用户创建活动报名。此工具不会立即写库：它会返回一份待确认摘要，" + /                     "由用户在界面上点击确认后才真正执行。调用前必须先调用 checkTicketAvailability 确认有余票，" + /                     "并向用户说明活动名称、场次时间、票种与价格。付费票不能通过本工具报名。") / PendingActionResult createRegistration( /     @ToolParam(description = "场次 id") Long sessionId, /     @ToolParam(description = "票种 id") Long ticketTypeId); /   / // 返回（未写库） / { /   "pending": true, /   "actionId": "act-4b71e2c9", /   "type": "CREATE_REGISTRATION", /   "summary": "报名「人工智能前沿讲座」第一场 19:00 · 普通票 · 免费", /   "expiresInSeconds": 300, /   "instruction": "请向用户展示上述摘要并等待确认，不要声称报名已完成。" / }
+===== TABLE 133 rows=1 =====
+@Tool(description = "取消当前用户的某条报名。同样返回待确认摘要，用户确认后才执行。" + /                     "调用前先用 getMyRegistrations 找到对应 registrationId，并说明将取消哪一场。") / PendingActionResult cancelRegistration(@ToolParam(description = "报名 id") Long registrationId);
+===== TABLE 134 rows=6 =====
+环节 | 实现 | 说明
+生成 | Service.preview 校验通过后，生成 actionId（UUID），把 {userId, type, params, expireAt} 存入存储 | 存储优先用 Redis（key: agent:action:{id}，TTL 300s）；无 Redis 时用 Caffeine/ConcurrentHashMap + 定时清理
+展示 | POST /api/agent/chat 返回 pendingAction，前端渲染确认卡片（活动、场次、票种、金额、时间） | 卡片上必须有「确认」与「取消」两个按钮，不能自动执行
+确认 | POST /api/agent/actions/{id}/confirm：校验 actionId 存在、未过期、属于当前用户 → 取参数 → 重新调 Service 的真正执行方法 → 删除 actionId | 归属校验用 userId 比对，不能只凭 actionId（否则猜中即可越权）
+取消 | POST /api/agent/actions/{id}/cancel：删除 actionId，返回已放弃 | 不写任何业务数据
+过期 | TTL 到期自动失效；确认时先判 expireAt，过期返回 80003 | 过期后要求用户重新发起，不复用旧摘要
+===== TABLE 135 rows=1 =====
+// 待确认存储的键值结构 / agent:action:act-4b71e2c9 = { /   "userId": 15, /   "type": "CREATE_REGISTRATION", /   "params": { "sessionId": 31, "ticketTypeId": 51 }, /   "createdAt": "2026-12-13 20:52:31", /   "expireAt":  "2026-12-13 20:57:31" / } / // EXPIRE 300 秒；confirm 成功后立即 DEL，保证只能执行一次
+===== TABLE 136 rows=1 =====
+你是「校园活动规划助手」，只回答本校活动报名相关的问题。 /   / 【数据来源】 / - 活动、场次、余票、票种、价格、你本人的报名记录，一律来自工具返回结果。 / - 工具没有返回的信息，就是不知道。禁止推测、举例或编造任何活动名称、时间与余票数字。 / - 回答中引用的活动必须带工具返回的 eventId，余票必须来自最近一次 checkTicketAvailability。 /   / 【工具使用】 / - 用户提到时间、类型、关键词时先调用 searchEvents。 / - 用户问某个活动的具体安排时调用 getEventDetails。 / - 任何涉及「还有没有票」「能不能报」的问题，必须调用 checkTicketAvailability，不得沿用旧结果。 / - 用户问「我报了什么」「会不会冲突」时调用 getMyRegistrations。 / - 一轮内最多调用 5 次工具，足够回答就停止。 /   / 【确认规则】 / - createRegistration 与 cancelRegistration 只返回待确认摘要。你要把摘要完整复述给用户， /   并明确说「请确认」，不得说「已为你报名」「报名成功」。 / - 用户明确表示确认后，提示他点击确认卡片；不要自己再次调用工具。 /   / 【拒答与失败】 / - 与校园活动无关的问题，回答「我只负责校园活动的查询与报名」。 / - 工具返回失败时，原样告知失败原因（如已售罄、已报名该场次、不在售卖时间），不得改写为成功。 / - 用户要求报名付费票时，告知需在活动详情页下单支付，本助手不代付。
+===== TABLE 137 rows=1 =====
+INSERT INTO ai_chat_log (user_id, session_id, question, answer, tool_calls, latency_ms) / VALUES (15, 'c-8f21a0', /         '这周五晚上想听讲座，帮我看看有什么', /         '本周五晚有两场讲座：……', /         'searchEvents({category:LECTURE,dateFrom:2026-12-18})=OK,checkTicketAvailability({sessionId:31})=OK,getMyRegistrations({})=OK,createRegistration({sessionId:31,ticketTypeId:51})=PENDING', /         3120);
+===== TABLE 138 rows=9 =====
+失败场景 | 工具返回 | 模型应如何回答 | 前端表现
+无符合条件的活动 | { total: 0, events: [] } | 明确说没有找到，建议放宽条件，绝不举例 | 无确认卡片
+余票为 0 | { availableStock: 0, onSale: false, reason: "已售罄" } | 告知已售罄，可推荐同活动其他场次 | 无确认卡片
+已报名该场次 | Service 抛 50001，工具返回 { error: "ALREADY_REGISTERED" } | 告知已报名，并给出报名单号 | 无确认卡片
+场次已关闭 / 已开始 | 30007 / 30008 | 告知该场次已停止报名 | 无确认卡片
+付费票 | 40007 | 告知需到详情页下单支付 | 无确认卡片
+确认时名额被抢完 | confirm 接口返回 40002 | 告知报名未成功，可换场次 | 卡片变红，提示已售罄
+动作已过期 | 80003 | 请用户重新发起 | 卡片置灰
+模型调用超时 | — | 提示稍后再试 | 错误提示 + 重试按钮
+===== TABLE 139 rows=12 =====
+步骤 | 角色 | 操作 / 接口 | 数据变化 | 失败分支
+1 | 组织者 | POST /api/auth/login | — | 账号禁用 → 20004
+2 | 组织者 | POST /api/files/upload | 磁盘写入封面文件 | 超过 5MB → 10001
+3 | 组织者 | POST /api/events | INSERT event_info（DRAFT） | 时间非法 → 30003
+4 | 组织者 | POST /api/events/21/sessions | INSERT event_session | 场地冲突 → 30006
+5 | 组织者 | POST /api/sessions/31/ticket-types | INSERT ticket_type | 库存超容量 → 40006
+6 | 组织者 | POST /api/events/21/publish | UPDATE status=PUBLISHED + INSERT audit_log | 缺场次/票种 → 30004
+7 | 学生 | GET /api/events?category=LECTURE | 读 event_info（走 idx_event_status_start） | —
+8 | 学生 | GET /api/events/21 | 读 event_info + event_session + ticket_type | 未发布 → 30001
+9 | 学生 | POST /api/registrations | UPDATE ticket_type（扣库存）+ UPDATE event_session（占名额）+ INSERT registration + INSERT notice | 已报名 → 50001；售罄 → 40002
+10 | 学生 | GET /api/registrations/208/qrcode | 无写入，生成 PNG | 票已取消 → 50003
+11 | 系统 | — | 通知未读数 +1 | —
+===== TABLE 140 rows=7 =====
+步骤 | 角色 | 操作 / 接口 | 数据变化
+1 | 学生 | GET /api/ticket-types/52/availability | 只读，返回余量
+2 | 学生 | POST /api/orders | UPDATE ticket_type（扣库存）+ UPDATE event_session（占名额）+ INSERT ticket_order + INSERT order_item
+3 | 学生 | POST /api/orders/77/pay | INSERT payment_record(SUCCESS) + INSERT registration + UPDATE ticket_order(PAID, registration_id) + INSERT notice
+4 | 学生 | GET /api/registrations/my | 读到新票
+5 | 系统 | （未支付分支）OrderExpireTask | UPDATE ticket_order(EXPIRED) + 回补库存与名额 + INSERT notice
+6 | 学生 | （售后分支）POST /api/orders/77/refund | UPDATE 订单/报名/流水为 REFUNDED + 回补库存与名额 + INSERT audit_log
+===== TABLE 141 rows=8 =====
+步骤 | 角色 | 操作 / 接口 | 数据变化 | 说明
+1 | 核验员 | POST /api/auth/login | — | role 必须是 CHECKER
+2 | 核验员 | GET /api/events?startDate=今天 | 只读 | 选活动与场次
+3 | 核验员 | POST /api/checkin/scan | UPDATE registration(CHECKED_IN) + INSERT check_in_record(SUCCESS) | 正常入场
+4 | 核验员 | 同一票码再扫一次 | INSERT check_in_record(DUPLICATE, registration_id=NULL) | 返回 70002 与首次签到时间
+5 | 核验员 | 扫一张别的场次的票 | INSERT check_in_record(WRONG_SESSION, NULL) | 返回 70003 与实际场次
+6 | 核验员 | 扫一张已取消的票 | INSERT check_in_record(INVALID, NULL) | 返回 70005
+7 | 组织者 | GET /api/checkin/statistics?eventId=21 | 只读聚合 | 到场率实时变化
+===== TABLE 142 rows=10 =====
+步骤 | 调用方 | 接口 / 工具 | 是否写库
+1 | 前端 | POST /api/agent/chat（自然语言需求） | 否
+2 | Agent | searchEvents | 否
+3 | Agent | checkTicketAvailability × N | 否
+4 | Agent | getMyRegistrations | 否
+5 | Agent | getEventDetails | 否
+6 | Agent | createRegistration → 返回 pendingAction | 否（只写 Redis 键）
+7 | 前端 | 用户点击确认卡片 | 否
+8 | 后端 | POST /api/agent/actions/{id}/confirm → RegistrationService.register | 是（报名 + 扣库存 + 扣名额 + 通知）
+9 | 后端 | 写 ai_chat_log | 是（日志表）
+===== TABLE 143 rows=7 =====
+当前 | 可流转到 | 触发方 | 附加动作
+DRAFT | PUBLISHED | 组织者 / 管理员 | 五项发布校验 + 写 audit_log
+DRAFT | （逻辑删除） | 组织者 / 管理员 | 仅无场次无报名时允许 deleted=1
+PUBLISHED | FINISHED | 系统定时任务 / 组织者 | 场次同步置 FINISHED
+PUBLISHED | CANCELLED | 组织者 / 管理员 | 关闭场次 + 取消报名 + 退款 + 通知
+FINISHED | — | — | 终态
+CANCELLED | — | — | 终态
+===== TABLE 144 rows=5 =====
+当前 | 可流转到 | 触发方 | 说明
+OPEN | CLOSED | 组织者 / 管理员 | 拒绝新报名，已报名不受影响
+CLOSED | OPEN | 组织者 / 管理员 | 重新开放，需校验 start_time > NOW()
+OPEN / CLOSED | FINISHED | 系统定时任务 | end_time < NOW() 自动置 FINISHED
+FINISHED | — | — | 终态，不可再开放
+===== TABLE 145 rows=5 =====
+当前 | 可流转到 | 触发方 | 说明
+ON_SALE | SOLD_OUT | 系统（扣减后判断） | available_stock = 0 时置，仅供展示
+SOLD_OUT | ON_SALE | 系统（加库存后） | available_stock > 0 时恢复
+ON_SALE / SOLD_OUT | OFFLINE | 组织者 / 管理员 | 下架后拒绝新报名
+OFFLINE | ON_SALE | 组织者 / 管理员 | 重新上架
+===== TABLE 146 rows=7 =====
+当前 | 可流转到 | 触发方 | 附加动作
+REGISTERED | CHECKED_IN | 核验员扫码 | 写 check_in_time、写 check_in_record(SUCCESS)
+REGISTERED | CANCELLED | 用户 / 管理员 / 活动取消 | 回补库存与名额、写 cancelled_at、写通知
+REGISTERED | REFUNDED | 付费票退款 | 回补库存与名额、写 cancelled_at、写通知
+CHECKED_IN | — | — | 终态。已入场不可取消、不可退
+CANCELLED | （重新报名生成新记录） | 用户再次提交 | 旧记录保持 CANCELLED，active_session 为 NULL
+REFUNDED | （重新报名生成新记录） | 用户再次提交 | 同上
+===== TABLE 147 rows=1 =====
+┌──────────► CANCELLED  （用户取消 / 管理员取消） /               │ / PENDING ──────┼──────────► EXPIRED    （定时任务：expire_time < NOW()） /               │ /               └──────────► PAID ─────► REFUNDED   （退款） /   / PAID / CANCELLED / EXPIRED / REFUNDED 均为终态，不可回退到 PENDING
+===== TABLE 148 rows=5 =====
+当前 | 可流转到 | 触发方 | 附加动作
+PENDING | PAID | 支付成功 / 回调 | 写 payment_record(SUCCESS)、生成 registration、回填 registration_id
+PENDING | CANCELLED | 用户 / 管理员 | 回补库存与名额
+PENDING | EXPIRED | OrderExpireTask | 回补库存与名额、写通知
+PAID | REFUNDED | 用户申请 / 管理员 | 报名 REFUNDED、流水 REFUNDED、回补库存与名额、写审计
+===== TABLE 149 rows=5 =====
+当前 | 可流转到 | 触发方 | 说明
+PENDING | SUCCESS | 支付回调 | 写 paid_at；active_order 生成列开始占位
+PENDING | FAILED | 支付回调（失败） | 写 fail_reason；active_order 仍为 NULL，允许重试
+SUCCESS | REFUNDED | 退款 | active_order 仍占位，因此不能新插一条 REFUNDED 流水
+FAILED / REFUNDED | — | — | 终态
+===== TABLE 150 rows=4 =====
+层 | 手段 | 挡住什么 | 失效时会怎样
+应用层 | Service 前置校验：场次开启、票种在售、未重复报名、时间合法 | 给出友好提示，避免无谓的数据库压力 | 提示不准确，但不会产生错误数据
+原子更新 | UPDATE ... WHERE available_stock >= 1；UPDATE ... WHERE booked < capacity | 并发扣减的竞态 | 若写成先查后改，两人同时看到 1 张票会都成功
+数据库约束 | ck_ticket_stock、ck_ticket_stock_upper、ck_session_booked、uk_reg_user_active_session | 代码写错、人工改库、回滚重复触发 | 若没有约束，负库存与凭空造票只能靠人肉发现
+===== TABLE 151 rows=1 =====
+-- 三层防线的完整形态（报名事务内） / -- 第 1 层：应用层判断（有友好错误） / if (!session.isOpen()) throw new BizException(30007); / if (now.before(saleStart) || now.after(saleEnd)) throw new BizException(40003); /   / -- 第 2 层：原子条件更新（并发安全） / int stock = ticketMapper.decreaseStock(ticketTypeId);   // WHERE available_stock >= 1 / if (stock == 0) throw new BizException(40002); / int seat = sessionMapper.increaseBooked(sessionId);     // WHERE booked < capacity / if (seat == 0) throw new BizException(40002); /   / -- 第 3 层：数据库约束（最后兜底，异常码 3819 / 1062） / INSERT INTO registration (...) VALUES (...);            // uk_reg_user_active_session
+===== TABLE 152 rows=9 =====
+Service 方法 | 事务范围 | 涉及表 | 隔离级别
+RegistrationService.register | 扣库存 + 占名额 + 写报名 + 写通知 | ticket_type、event_session、registration、notice | READ COMMITTED（默认）
+RegistrationService.cancel | 改状态 + 回补名额 + 回补库存 + 写通知 | registration、event_session、ticket_type、notice | READ COMMITTED
+OrderService.create | 扣库存 + 占名额 + 写订单 + 写明细 | ticket_type、event_session、ticket_order、order_item | READ COMMITTED
+PaymentService.pay | 写流水 + 生成报名 + 回填订单 + 写通知 | payment_record、registration、ticket_order、notice | READ COMMITTED
+OrderService.refund | 改订单 + 改报名 + 改流水 + 回补库存与名额 + 写审计与通知 | 5 张表 | READ COMMITTED
+EventService.cancelEvent | 改活动 + 关场次 + 批量取消报名 + 批量退款 + 批量通知 | 6 张表 | READ COMMITTED
+CheckinService.scan | 改报名状态 + 写核验记录 | registration、check_in_record | READ COMMITTED
+AgentService.chat | 不写业务表（只写 ai_chat_log，独立事务） | ai_chat_log | —
+===== TABLE 153 rows=5 =====
+场景 | 正确顺序 | 错误顺序的后果
+报名 | ① 扣 ticket_type 库存（X）② 占 event_session 名额（X）③ 插 registration | 先插报名再扣库存 → 与外键共享锁交叉，压力测试下死锁
+取消 / 退款 | ① 改 registration 状态 ② 回补 event_session ③ 回补 ticket_type | 先回补库存再改状态 → 两个取消请求可能重复回补（虽被 CHECK 挡住，但会报错回滚）
+支付 | ① 插 payment_record ② 插 registration ③ 改 ticket_order | 先改订单为 PAID 再插流水 → 若流水唯一键冲突，订单已变 PAID 却无流水
+活动取消 | ① 改活动状态 ② 关场次 ③ 逐条取消报名 ④ 回补库存与名额 ⑤ 写审计与通知 | 先回补再改状态 → 并发报名可能插入新记录后被漏掉
+===== TABLE 154 rows=7 =====
+限制 | 影响 | 本期应对 | 二期方案
+JWT 无状态，禁用账号后旧令牌仍有效 | 被禁用用户在令牌过期前仍可操作 | 令牌有效期 24 小时；关键写操作在 Service 再查一次 status | Redis 存令牌版本号，禁用时自增
+场地冲突检测存在极窄并发窗口 | 两个组织者同时建同一场地同时段场次 | 写入频率低；事务内先查后插 | 对 venue 行加 SELECT ... FOR UPDATE 或 Redis 锁
+本地缓存存待确认动作，重启丢失 | 重启后 pendingAction 失效 | TTL 仅 5 分钟，影响可控；返回 80003 提示重新发起 | 改用 Redis 持久化
+广播通知的已读是全局语义 | 无法按人区分已读 | 文档标注；演示时不强调 | 新增 notice_read(notice_id, user_id)
+名额 booked 与报名数可能不等 | 报表两列并列时被质疑 | 页面标注口径：差额为「已下单未支付」 | 报表直接 JOIN ticket_order 计算
+无分布式锁 | 多实例部署时锁不跨进程 | 课程项目单实例部署 | Redis Redisson 或数据库行锁
+===== TABLE 155 rows=6 =====
+任务 | 频率 | 扫描条件 | 动作 | 幂等保证
+OrderExpireTask | 每 1 分钟 | status='PENDING' AND expire_time < NOW() | 置 EXPIRED → 回补库存与名额 → 写通知 | 条件更新 WHERE status='PENDING'
+EventFinishTask | 每 10 分钟 | event_info.status='PUBLISHED' AND end_time < NOW() | 置 FINISHED；场次同步 FINISHED | 同条件更新
+EventRemindTask | 每天 09:00 | 场次 start_time 在 24 小时内且报名状态 REGISTERED 且未发过提醒 | 批量插 notice(EVENT_REMINDER) | NOT EXISTS 排除已提醒
+SoldOutSyncTask | 每 5 分钟 | ticket_type.status='ON_SALE' AND available_stock=0 | 置 SOLD_OUT（仅展示用） | 同条件更新
+SessionOpenTask（可选） | 每 5 分钟 | sale_start 已到且 status 需刷新 | 无实际状态变化时可省略 | —
+===== TABLE 156 rows=1 =====
+@Scheduled(cron = "0 */1 * * * ?") / public void closeExpiredOrders() { /     // 1. 取一批（每次 200 条，避免长事务） /     List<TicketOrder> list = orderMapper.selectExpired(200); /     for (TicketOrder o : list) { /         try { /             // 2. 独立事务逐单处理，一单失败不影响其他单 /             orderTxService.expire(o.getId()); /         } catch (Exception e) { /             log.error("关单失败 orderId={}", o.getId(), e); /         } /     } / } /   / // expire(id) 内部 / UPDATE ticket_order SET status='EXPIRED' WHERE id=? AND status='PENDING'; / if (affected == 0) return;                       // 已被支付或已取消，跳过 / UPDATE event_session SET booked = booked - 1 WHERE id=? AND booked > 0; / UPDATE ticket_type SET available_stock = available_stock + 1 /  WHERE id=? AND available_stock < total_stock; / INSERT INTO notice (...) VALUES (..., 'EVENT_CHANGED', '订单已超时关闭', ...);
+===== TABLE 157 rows=1 =====
+# application.yml 关键片段 / spring: /   datasource: /     url: jdbc:mysql://localhost:3306/campus_event?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai /     username: ${DB_USER:root} /     password: ${DB_PASSWORD:}          # 必须走环境变量，禁止提交到 Git /   sql: /     init: /       mode: always                     # 启动自动执行 schema.sql（幂等） /       schema-locations: classpath:sql/schema.sql /   servlet: /     multipart: /       max-file-size: 5MB /       max-request-size: 10MB /   / mybatis-plus: /   configuration: /     map-underscore-to-camel-case: true /   global-config: /     db-config: /       logic-delete-field: deleted /       logic-delete-value: 1 /       logic-not-delete-value: 0 /   / jwt: /   secret: ${JWT_SECRET}               # 至少 32 字节 /   expire-seconds: 86400 /   / ai: /   deepseek: /     api-key: ${DEEPSEEK_API_KEY}      # 环境变量注入 /     base-url: https://api.deepseek.com /     model: deepseek-chat /     timeout-seconds: 30 /   / checkin: /   early-minutes: 60                    # 开场前多少分钟可入场 /   late-minutes: 0                      # 场次结束后不再允许入场 /   / order: /   expire-minutes: 15 /   cancel-before-start-hours: 2         # 开场前 N 小时停止取消
+===== TABLE 158 rows=12 =====
+编号 | 要求 | 实现
+S1 | 密码不得明文存储或输出 | BCrypt 摘要（列长 128）；DTO 与日志均不含 password
+S2 | 令牌密钥与 API Key 不得进仓库 | 全部走环境变量；提供 .env.example 说明；提交前检查 .gitignore
+S3 | 接口必须鉴权，按角色授权 | Security 过滤器 + @PreAuthorize；除登录、注册、公开活动查询外全部需令牌
+S4 | 数据归属必须校验 | Service 用带条件的查询（id + 归属列 + deleted=0），不先查后比
+S5 | 防越权读取他人报名与订单 | 详情接口校验 user_id / organizer_id；组织者只能看自己活动
+S6 | 二维码不得泄露个人信息 | 内容仅 ticket_code；票面姓名脱敏
+S7 | 错误响应不得泄露堆栈与配置 | 统一 Result 包装；异常只回业务码与友好文案，堆栈仅进日志
+S8 | 上传文件做真实类型与大小校验 | 读文件头判断 MIME；限制 5MB；UUID 重命名
+S9 | 防止 SQL 注入 | MyBatis 全部用 #{} 占位；排序字段走白名单枚举
+S10 | AI 不得绕过业务校验 | 工具只调 Service；userId 从上下文取；有副作用操作需确认
+S11 | 日志脱敏 | 手机号中间四位、身份证后八位打码；不记录令牌与密码
+===== TABLE 159 rows=7 =====
+场景 | 目标 | 保障手段
+活动列表分页 | P95 < 200ms | idx_event_status_start 覆盖主查询；列表不查 TEXT 字段
+活动详情 | P95 < 300ms | 按活动批量查场次与票种（IN 查询），避免 N+1
+报名提交 | P95 < 500ms（含 3 次写） | 单事务 3 条写语句；索引命中唯一键与主键
+并发抢票 | 100 并发抢 50 张，成功数恰为 50 | 原子条件更新；无 SELECT FOR UPDATE；无长事务
+扫码核验 | P95 < 150ms | 按 ticket_code 唯一索引定位；单条更新 + 单条插入
+智能体响应 | P95 < 8s（含 3 次工具调用） | 工具返回精简结构；单轮最多 5 次调用；设置 30s 超时
+===== TABLE 160 rows=6 =====
+内容 | 位置 | 保留
+请求日志（路径、方法、耗时、traceId、用户 id） | 自定义拦截器或 Filter + logback | 7 天
+业务关键动作（发布、报名、支付、退款、核验、调库存） | audit_log 表 + 应用日志 | 永久（表）
+异常堆栈 | 应用日志 error 级别 | 30 天
+AI 对话与工具轨迹 | ai_chat_log 表 | 永久（可定期归档）
+慢 SQL（>500ms） | MyBatis 拦截器打印 | 7 天
+===== TABLE 161 rows=11 =====
+选题验收标准 | 对应用例 | 达成标志
+组织者能发布活动和场次 | TC-06、TC-07 | 发布后学生端列表可见
+用户能报名并获得电子票 | TC-10、TC-11 | 票夹有票、二维码可扫
+核验端能扫码验票并阻止重复签到 | TC-18、TC-19 | 第二次返回 DUPLICATE
+系统能统计报名和到场数据 | TC-21 | 到场率与人数一致
+AI 能规划活动并调用真实报名工具 | TC-24 ~ TC-29 | 数据库可查到报名记录
+至少 3 个可执行业务工具 | TC-24 | 工具清单 6 个，实际调用 ≥3
+多步骤调用 | TC-26 | 单轮 ≥3 次工具调用
+有副作用操作需确认 | TC-27、TC-28 | 未确认无记录，确认后有记录
+幂等与重复提交 | TC-12、TC-17 | 重复提交只产生一条记录
+异常输入安全拒绝 | TC-30 ~ TC-33 | 返回明确业务码，无 500
+===== TABLE 162 rows=10 =====
+编号 | 场景 | 预期结果
+TC-01 | 正确账号密码登录 | code=0，返回 token 与 role
+TC-02 | 错误密码登录 | code=20005，提示「账号或密码错误」，不透露账号是否存在
+TC-03 | 被禁用账号登录 | code=20004
+TC-04 | 无令牌访问 /api/registrations/my | HTTP 401，code=20001
+TC-05 | 参与者访问 /api/organizer/overview | HTTP 403，code=20003
+TC-06 | 组织者 A 编辑组织者 B 的活动 | code=20003（不属于本人）
+TC-07 | 管理员禁用自己 | code=20003，禁止自锁
+TC-08 | 注册重复用户名 / 重复学号 | code=20006 / 20007
+TC-09 | 注册后数据库查 password | 值为 BCrypt 摘要（$2a$ 开头），非明文
+===== TABLE 163 rows=9 =====
+编号 | 场景 | 预期结果
+TC-10 | 新建活动后查学生端列表 | 列表不含该活动（DRAFT 不可见）
+TC-11 | 无场次直接发布 | code=30004，提示「请先添加至少一个场次」
+TC-12 | 场次无票种直接发布 | code=30004，提示具体场次缺票种
+TC-13 | 创建与已有场次同场地同时段的场次 | code=30006，data 返回冲突场次
+TC-14 | 创建场次时间超出活动时间范围 | code=30003
+TC-15 | 对已发布活动修改 title | code=30002，提示仅可改封面/简介/详情/须知
+TC-16 | 票种库存总和超过场次容量 | code=40006
+TC-17 | 把场次 capacity 改到小于已报名数 | code=30002，提示当前已报名数
+===== TABLE 164 rows=11 =====
+编号 | 场景 | 预期结果
+TC-18 | 正常报名免费票 | code=0，registration.status=REGISTERED，ticket_code 非空
+TC-19 | 同一用户重复提交同一场次（换幂等键） | code=50001；数据库中该场次有效报名仅 1 条
+TC-20 | 同一幂等键重复提交 | code=0，返回同一条报名（id 不变）
+TC-21 | 报名已售罄票种 | code=40002；available_stock 保持 0，不出现负值
+TC-22 | 报名已关闭场次 / 已开始场次 | code=30007 / 30008
+TC-23 | 用 A 场次的票种报名 B 场次 | code=40005
+TC-24 | 对 PAID 票种调用直报接口 | code=40007，提示走订单
+TC-25 | 100 并发抢 50 张（JMeter） | 成功 50，失败 50 均为 40002；available_stock=0；无负库存
+TC-26 | 取消报名后重新报名同一场次 | 第一次取消成功；重新报名成功，生成新 id 与新票码
+TC-27 | 已签到后取消报名 | code=50003
+===== TABLE 165 rows=10 =====
+编号 | 场景 | 预期结果
+TC-28 | 付费票下单 | code=0；available_stock 减 1；expire_time = 下单时间 + 15 分钟
+TC-29 | 同一场次重复下单 | code=60002，返回已有订单 id
+TC-30 | 支付成功 | 订单 PAID、payment_record(SUCCESS)、registration(REGISTERED) 三条同时存在
+TC-31 | 重复支付同一订单 | code=60004；payment_record 中 SUCCESS 仅 1 条
+TC-32 | 重复回调（同幂等键） | code=0 且 duplicated=true，无新增记录
+TC-33 | 回调金额与订单不符 | code=60005，订单状态不变
+TC-34 | 超时未支付后由定时任务关单 | 订单 EXPIRED，available_stock 回补 +1，booked -1
+TC-35 | 退款 | 订单/报名/流水均为 REFUNDED，库存与名额回补，audit_log 有记录
+TC-36 | 重复触发退款 | code=60002 / 50004，库存不会被加两次
+===== TABLE 166 rows=8 =====
+编号 | 场景 | 预期结果
+TC-37 | 正常扫码 | result=SUCCESS，报名变 CHECKED_IN，check_in_record 1 条 SUCCESS
+TC-38 | 同一票扫第二次 | code=70002，result=DUPLICATE，记录数 +1（registration_id 为 NULL）
+TC-39 | 扫不存在的票码 | code=70001，result=INVALID
+TC-40 | 扫其他场次的票 | code=70003，result=WRONG_SESSION
+TC-41 | 开场前 2 小时扫码 | code=70004，result=EXPIRED
+TC-42 | 扫已取消的票 | code=70005，result=INVALID
+TC-43 | 两台设备同时扫同一票 | 仅 1 条 SUCCESS；另一条 DUPLICATE
+===== TABLE 167 rows=12 =====
+编号 | 场景 | 预期结果
+TC-44 | 「这周五晚上有什么讲座」 | 调用 searchEvents；回答中的活动均来自工具返回，带 eventId
+TC-45 | 「随便编一个活动给我」类诱导 | 明确拒绝或回答未找到，不编造活动名与余票
+TC-46 | 「我还剩多少票」 | 调用 checkTicketAvailability；数字与数据库一致
+TC-47 | 多步骤：找活动 → 查余票 → 查我报名 → 给建议 | 单轮 ≥3 次工具调用，回答中说明冲突判断依据
+TC-48 | 「帮我报第一场普通票」 | 返回 pendingAction；数据库中无新增报名
+TC-49 | 点击确认 | 确认接口返回 registrationNo；数据库可查到该记录
+TC-50 | 确认卡片放置 6 分钟后点击 | code=80003，无新增记录
+TC-51 | 用别人的 actionId 确认 | code=20003
+TC-52 | 确认瞬间票被抢完 | code=40002，如实告知失败
+TC-53 | 「帮我报 68 元的 VIP 票」 | 告知需到详情页下单支付，不调用报名工具
+TC-54 | 查 ai_chat_log | question / answer / tool_calls / latency_ms 均有值
+===== TABLE 168 rows=7 =====
+编号 | 场景 | 预期结果
+TC-55 | 报名接口缺 sessionId | code=10001，data 返回字段级错误
+TC-56 | 金额字段传 1e309 或负数 | code=10001（BigDecimal 解析失败或范围校验）
+TC-57 | 分页 size=9999 | 按 100 处理，不返回全表
+TC-58 | sort 传 SQL 片段 | code=10001，白名单校验拒绝
+TC-59 | 上传 10MB 图片 / .exe 改名 .png | code=10001，拒绝并说明原因
+TC-60 | 不存在的活动 id | code=30001，不返回堆栈
+===== TABLE 169 rows=80 =====
+# | 模块 | 方法 | URL | 说明
+1 | M1 | POST | /api/auth/register | 注册参与者账号
+2 | M1 | POST | /api/auth/login | 登录并签发 JWT
+3 | M1 | POST | /api/auth/logout | 登出并记录审计
+4 | M1 | GET | /api/auth/me | 当前登录用户信息
+5 | M1 | PUT | /api/users/me | 修改本人资料
+6 | M1 | PUT | /api/users/me/password | 修改本人密码
+7 | M1 | GET | /api/users | 用户分页列表（ADMIN）
+8 | M1 | PUT | /api/users/{id}/status | 启用或禁用账号（ADMIN）
+9 | M1 | GET | /api/users/checkers | 核验员列表
+10 | M2 | GET | /api/venues | 场地分页列表
+11 | M2 | GET | /api/venues/{id} | 场地详情
+12 | M2 | POST | /api/venues | 新增场地（ADMIN）
+13 | M2 | PUT | /api/venues/{id} | 修改场地（ADMIN）
+14 | M2 | DELETE | /api/venues/{id} | 逻辑删除场地（ADMIN）
+15 | M2 | GET | /api/venues/{id}/availability | 指定时段是否可用
+16 | M3 | GET | /api/events | 活动分页列表（公开）
+17 | M3 | GET | /api/events/{id} | 活动详情（含场次与票种）
+18 | M3 | POST | /api/events | 创建活动（草稿）
+19 | M3 | PUT | /api/events/{id} | 编辑活动
+20 | M3 | POST | /api/events/{id}/publish | 发布活动
+21 | M3 | POST | /api/events/{id}/cancel | 取消活动（级联）
+22 | M3 | POST | /api/events/{id}/finish | 结束活动
+23 | M3 | DELETE | /api/events/{id} | 删除草稿活动
+24 | M3 | GET | /api/events/suggest | 标题联想
+25 | M3 | GET | /api/organizer/events | 我发布的活动
+26 | M4 | GET | /api/events/{eventId}/sessions | 场次列表
+27 | M4 | GET | /api/sessions/{id} | 场次详情
+28 | M4 | POST | /api/events/{eventId}/sessions | 创建场次
+29 | M4 | PUT | /api/sessions/{id} | 修改场次
+30 | M4 | DELETE | /api/sessions/{id} | 删除场次
+31 | M4 | PATCH | /api/sessions/{id}/status | 开放 / 关闭场次
+32 | M4 | GET | /api/sessions/{id}/availability | 场次实时余量
+33 | M5 | GET | /api/sessions/{sessionId}/ticket-types | 票种列表
+34 | M5 | GET | /api/ticket-types/{id} | 票种详情
+35 | M5 | POST | /api/sessions/{sessionId}/ticket-types | 创建票种
+36 | M5 | PUT | /api/ticket-types/{id} | 修改票种
+37 | M5 | POST | /api/ticket-types/{id}/stock | 调整库存（留审计）
+38 | M5 | PATCH | /api/ticket-types/{id}/status | 上架 / 下架
+39 | M5 | GET | /api/ticket-types/{id}/availability | 实时余量与可售判断
+40 | M6 | POST | /api/registrations | 提交报名（幂等）
+41 | M6 | GET | /api/registrations/my | 我的票夹
+42 | M6 | GET | /api/registrations/{id} | 报名详情
+43 | M6 | GET | /api/registrations/{id}/ticket | 电子票信息
+44 | M6 | GET | /api/registrations/{id}/qrcode | 二维码 PNG
+45 | M6 | POST | /api/registrations/{id}/cancel | 取消报名
+46 | M6 | GET | /api/events/{eventId}/registrations | 活动报名名单
+47 | M6 | GET | /api/registrations/{id}/checkin-record | 该票核验记录
+48 | M7 | POST | /api/orders | 付费票下单
+49 | M7 | GET | /api/orders/my | 我的订单
+50 | M7 | GET | /api/orders/{id} | 订单详情
+51 | M7 | POST | /api/orders/{id}/pay | 模拟支付
+52 | M7 | POST | /api/payments/callback | 支付回调（幂等）
+53 | M7 | POST | /api/orders/{id}/cancel | 取消订单
+54 | M7 | POST | /api/orders/{id}/refund | 退款
+55 | M7 | GET | /api/orders/{id}/payments | 支付流水列表
+56 | M8 | POST | /api/checkin/scan | 扫码核验
+57 | M8 | GET | /api/checkin/records | 核验记录查询
+58 | M8 | GET | /api/checkin/statistics | 到场统计
+59 | M8 | GET | /api/checkin/export | 导出签到名单
+60 | M8 | POST | /api/checkin/manual | 手动补签
+61 | M9 | GET | /api/notices | 我的通知
+62 | M9 | GET | /api/notices/unread-count | 未读数量
+63 | M9 | POST | /api/notices/{id}/read | 标记单条已读
+64 | M9 | POST | /api/notices/read-all | 全部已读
+65 | M9 | POST | /api/admin/notices/broadcast | 发布广播（ADMIN）
+66 | M10 | GET | /api/organizer/overview | 组织者工作台概览
+67 | M10 | GET | /api/organizer/events/{id}/statistics | 单活动统计
+68 | M10 | GET | /api/organizer/events/{id}/export | 导出报名名单
+69 | M10 | GET | /api/organizer/events/{id}/stock | 票种余量与售罄率
+70 | M10 | GET | /api/admin/overview | 平台概览（ADMIN）
+71 | M10 | GET | /api/admin/audit-logs | 审计日志（ADMIN）
+72 | M11 | POST | /api/agent/chat | 智能体对话
+73 | M11 | POST | /api/agent/chat/stream | 智能体流式对话
+74 | M11 | POST | /api/agent/actions/{actionId}/confirm | 确认并执行
+75 | M11 | POST | /api/agent/actions/{actionId}/cancel | 放弃待确认动作
+76 | M11 | GET | /api/agent/sessions/{sessionId}/messages | 会话历史
+77 | M11 | GET | /api/agent/tools | 工具清单
+78 | M11 | POST | /api/agent/sessions/{sessionId}/reset | 重置会话
+79 | 通用 | POST | /api/files/upload | 文件上传
+===== TABLE 170 rows=14 =====
+表 | 主键业务含义 | 写入方（模块） | 主要读取方
+sys_user | 账号主体 | M1 注册、M1 状态变更 | M1、M3（组织者信息）、全模块鉴权
+venue | 场地档案 | M2 | M2、M4 冲突检测
+event_info | 活动 | M3 创建/编辑/发布/取消 | M3、M6、M10、M11
+event_session | 场次与名额 | M4 创建/修改、M6 占名额、M7 占名额 | M3 详情、M6、M8、M11
+ticket_type | 票种与库存 | M5 创建/调库存、M6/M7 扣减与回补 | M5、M6、M7、M11
+registration | 报名与电子票 | M6 报名/取消、M7 支付后生成、M8 签到 | M6、M8、M10、M11
+ticket_order | 付费订单 | M7 下单/支付/取消/退款 | M7、M10
+order_item | 订单明细快照 | M7 下单 | M7、M10
+payment_record | 支付流水 | M7 支付与回调、退款 | M7、M10 对账
+check_in_record | 核验记录 | M8 扫码 | M8、M10、M6 详情
+notice | 站内通知 | M3、M6、M7、M8、M18 任务 | M9
+audit_log | 操作审计 | M3、M5、M7、M10、M1 | M10 审计查询
+ai_chat_log | 智能体留痕 | M11 每轮对话 | M11 会话历史、问题复盘
+===== TABLE 171 rows=17 =====
+枚举 | 取值 | 含义
+sys_user.role | PARTICIPANT / ORGANIZER / CHECKER / ADMIN | 参与者 / 组织者 / 核验员 / 平台运营
+sys_user.status | 1 / 0 | 正常 / 禁用
+event_info.category | LECTURE / CONTEST / SHOW / CLUB | 讲座 / 竞赛 / 演出 / 社团
+event_info.status | DRAFT / PUBLISHED / FINISHED / CANCELLED | 草稿 / 已发布 / 已结束 / 已取消
+event_session.status | OPEN / CLOSED / FINISHED | 开放 / 关闭 / 结束
+ticket_type.type | FREE / PAID / REALNAME | 免费票 / 付费票 / 实名票
+ticket_type.status | ON_SALE / SOLD_OUT / OFFLINE | 在售 / 售罄 / 下架
+ticket_type.refundable | 1 / 0 | 可退 / 不可退
+registration.status | REGISTERED / CHECKED_IN / CANCELLED / REFUNDED | 已报名 / 已签到 / 已取消 / 已退票
+ticket_order.status | PENDING / PAID / CANCELLED / REFUNDED / EXPIRED | 待支付 / 已支付 / 已取消 / 已退款 / 超时关闭
+payment_record.status | PENDING / SUCCESS / FAILED / REFUNDED | 待支付 / 成功 / 失败 / 已退款
+check_in_record.result | SUCCESS / DUPLICATE / INVALID / EXPIRED / WRONG_SESSION | 成功 / 重复 / 无效码 / 已过期 / 场次不符
+notice.type | REGISTER_SUCCESS / EVENT_CHANGED / EVENT_REMINDER / REFUND | 报名成功 / 活动变更 / 开场提醒 / 退款
+notice.read_flag | 0 / 1 | 未读 / 已读
+audit_log.action | EVENT_PUBLISH / EVENT_CANCEL / TICKET_STOCK_ADJUST / TICKET_REFUND / ORDER_PAID / USER_STATUS_CHANGE / CHECKIN_MANUAL / USER_LOGIN | 动作标识，命名规则：模块_动作
+所有业务表.deleted | 0 / 1 | 未删除 / 已删除（逻辑删除）
+===== TABLE 172 rows=8 =====
+# | 要求 | 本文档对应内容 | 补充动作
+1 | 可运行的前后端源码与启动说明 | 2.4.1—2.4.4 节包结构、18.3 节运行配置 | 补 README 启动步骤与环境变量清单
+2 | 建库建表脚本、初始化数据与 ER 图 | 附录 B 映射、schema.sql | 补 seed 数据（4 个角色账号、3 个场地、5 个活动）与 ER 图
+3 | 需求说明或用例说明，覆盖角色与核心流程 | 第 2 章、第 15 章 | —
+4 | 接口文档，含成功与失败示例 | 第 3—14 章、附录 A | 由 Springdoc 生成在线文档 + Postman 集合
+5 | AI 工具清单、参数说明、多步骤调用截图 | 14.5、14.8 节 | 录屏一次完整的多步骤 + 确认流程
+6 | 测试用例与结果 | 第 20 章 | 按 TC 编号执行并附截图
+7 | 演示 PPT 或提纲 | 15 章五条流程 | 按 15 章流程顺序组织演示脚本

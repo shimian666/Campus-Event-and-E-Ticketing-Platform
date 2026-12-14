@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.campus.event.module.registration.entity.Registration;
 import com.campus.event.module.registration.enums.RegistrationStatus;
+import com.campus.event.module.registration.vo.AgentConflictVO;
+import com.campus.event.module.registration.vo.AgentRegistrationVO;
 import com.campus.event.module.registration.vo.BookingContextVO;
 import com.campus.event.module.registration.vo.CheckinRecordVO;
 import com.campus.event.module.registration.vo.CheckinTicketVO;
@@ -15,6 +17,7 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -107,4 +110,16 @@ public interface RegistrationMapper extends BaseMapper<Registration> {
      * 影响 1 行的是本次扫码的成功者，影响 0 行说明已被签到或被取消（文档 11.4.2 第 6 步）。
      */
     int markCheckedIn(@Param("id") Long id);
+
+    // ---------- 供 M11 智能体调用（文档 14.5.4） ----------
+
+    /** 本人有效报名清单，按场次开始时间升序，最多 50 条。 */
+    List<AgentRegistrationVO> selectMineForAgent(@Param("userId") Long userId,
+                                                 @Param("from") LocalDate from,
+                                                 @Param("to") LocalDate to);
+
+    /** 与候选时间段重叠的第一条本人有效报名；没有返回 null。 */
+    AgentConflictVO selectOverlap(@Param("userId") Long userId,
+                                  @Param("start") LocalDateTime start,
+                                  @Param("end") LocalDateTime end);
 }
