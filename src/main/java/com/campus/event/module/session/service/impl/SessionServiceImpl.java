@@ -153,7 +153,14 @@ public class SessionServiceImpl implements SessionService {
 
         LocalDateTime start = request.getStartTime() == null ? session.getStartTime() : request.getStartTime();
         LocalDateTime end = request.getEndTime() == null ? session.getEndTime() : request.getEndTime();
-        Long venueId = request.getVenueId() == null ? session.getVenueId() : request.getVenueId();
+
+        // clearVenue 与 venueId 语义互斥：一个要清空，一个要换成另一个场地，同时传说明前端状态错了
+        if (request.isClearVenue() && request.getVenueId() != null) {
+            throw new BizException(ErrorCode.PARAM_INVALID, "clearVenue 与 venueId 不能同时传");
+        }
+        Long venueId = request.isClearVenue()
+                ? null
+                : (request.getVenueId() == null ? session.getVenueId() : request.getVenueId());
 
         boolean timeChanged = !start.equals(session.getStartTime()) || !end.equals(session.getEndTime());
         boolean venueChanged = !Objects.equals(venueId, session.getVenueId());
