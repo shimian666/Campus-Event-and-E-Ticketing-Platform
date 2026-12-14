@@ -1,0 +1,183 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.campus.event.module.stat.mapper.StatMapper">
+
+    <!--
+      M10 只读 SQL。统一口径（文档 13.6）：
+        报名数 = status IN ('REGISTERED','CHECKED_IN') 且 deleted = 0
+        签到数 = status = 'CHECKED_IN'
+        支付总额 = SUM(payment_record.amount) WHERE status = 'SUCCESS'（退款后流水变 REFUNDED，自然排除）
+      所有计数都用 SUM(CASE WHEN ...) 一条语句多指标，不查明细回 Java 循环。
+    -->
+
+    <select id="countEventsByOrganizer" resultType="com.campus.event.module.stat.vo.EventCountVO">
+        SELECT COALESCE(SUM(CASE WHEN status = 'DRAFT' THEN 1 ELSE 0 END), 0)     AS draft,
+               COALESCE(SUM(CASE WHEN status = 'PUBLISHED' THEN 1 ELSE 0 END), 0) AS published,
+               COALESCE(SUM(CASE WHEN status = 'FINISHED' THEN 1 ELSE 0 END), 0)  AS finished,
+               COALESCE(SUM(CASE WHEN status = 'CANCELLED' THEN 1 ELSE 0 END), 0) AS cancelled
+          FROM event_info
+         WHERE organizer_id = #{organizerId}
+           AND deleted = 0
+    </select>
+
+    <select id="countRegistrationsByOrganizer" resultType="com.campus.event.module.stat.vo.RegistrationStatVO">
+        SELECT COALESCE(SUM(CASE WHEN r.status IN ('REGISTERED', 'CHECKED_IN') THEN 1 ELSE 0 END), 0) AS registration_count,
+               COALESCE(SUM(CASE WHEN r.status = 'CHECKED_IN' THEN 1 ELSE 0 END), 0)                   AS check_in_count,
+               COALESCE(SUM(CASE WHEN r.status = 'CANCELLED' THEN 1 ELSE 0 END), 0)                    AS cancelled_count,
+               COALESCE(SUM(CASE WHEN r.status = 'REFUNDED' THEN 1 ELSE 0 END), 0)                     AS refunded_count
+          FROM registration r
+          JOIN event_info e ON e.id = r.event_id
+         WHERE e.organizer_id = #{organizerId}
+           AND e.deleted = 0
+           AND r.deleted = 0
+    </select>
+
+    <!-- 文档 13.4.1 原样：近 7 天按日聚合，只出有报名的日期 -->
+    <select id="selectTrend7d" resultType="com.campus.event.module.stat.vo.TrendPointVO">
+        SELECT DATE(r.created_at) AS date,
+               COUNT(1)           AS count
+          FROM registration r
+          JOIN event_info e ON e.id = r.event_id
+         WHERE e.organizer_id = #{organizerId}
+           AND e.deleted = 0
+           AND r.deleted = 0
+           AND r.created_at &gt;= DATE_SUB(CURDATE(), INTERVAL 6 DAY)
+         GROUP BY DATE(r.created_at)
+         ORDER BY date
+    </select>
+
+    <select id="selectUpcomingSessions" resultType="com.campus.event.module.stat.vo.UpcomingSessionVO">
+        SELECT s.id         AS session_id,
+               e.title      AS event_title,
+               s.title      AS title,
+               s.start_time AS start_time,
+               s.booked     AS booked,
+               s.capacity   AS capacity
+          FROM event_session s
+          JOIN event_info e ON e.id = s.event_id
+         WHERE e.organizer_id = #{organizerId}
+           AND e.deleted = 0
+           AND s.deleted = 0
+           AND s.status = 'OPEN'
+           AND s.start_time &gt; NOW()
+         ORDER BY s.start_time ASC
+         LIMIT #{limit}
+    </select>
+
+    <select id="selectEventBrief" resultType="com.campus.event.module.stat.vo.EventBriefVO">
+        SELECT id, title, organizer_id
+          FROM event_info
+         WHERE id = #{eventId}
+           AND deleted = 0
+    </select>
+
+    <select id="countRegistrationsByEvent" resultType="com.campus.event.module.stat.vo.RegistrationStatVO">
+        SELECT COALESCE(SUM(CASE WHEN status IN ('REGISTERED', 'CHECKED_IN') THEN 1 ELSE 0 END), 0) AS registration_count,
+               COALESCE(SUM(CASE WHEN status = 'CHECKED_IN' THEN 1 ELSE 0 END), 0)                   AS check_in_count,
+               COALESCE(SUM(CASE WHEN status = 'CANCELLED' THEN 1 ELSE 0 END), 0)                    AS cancelled_count,
+               COALESCE(SUM(CASE WHEN status = 'REFUNDED' THEN 1 ELSE 0 END), 0)                     AS refunded_count
+          FROM registration
+         WHERE event_id = #{eventId}
+           AND deleted = 0
+    </select>
+
+    <!-- 场次分布：LEFT JOIN 保证没有报名的场次也要出现在列表里，报名数为 0 -->
+    <select id="selectSessionStats" resultType="com.campus.event.module.stat.vo.SessionStatVO">
+        SELECT s.id         AS session_id,
+               s.title      AS title,
+               s.capacity   AS capacity,
+               s.booked     AS booked,
+               COALESCE(SUM(CASE WHEN r.status IN ('REGISTERED', 'CHECKED_IN') THEN 1 ELSE 0 END), 0) AS registration_count,
+               COALESCE(SUM(CASE WHEN r.status = 'CHECKED_IN' THEN 1 ELSE 0 END), 0)                   AS check_in_count
+          FROM event_session s
+          LEFT JOIN registration r ON r.session_id = s.id AND r.deleted = 0
+         WHERE s.event_id = #{eventId}
+           AND s.deleted = 0
+         GROUP BY s.id, s.title, s.capacity, s.booked, s.start_time
+         ORDER BY s.start_time ASC, s.id ASC
+    </select>
+
+    <select id="selectTicketTypeStats" resultType="com.campus.event.module.stat.vo.TicketTypeStatVO">
+        SELECT t.id    AS ticket_type_id,
+               t.name  AS name,
+               COALESCE(SUM(CASE WHEN r.status IN ('REGISTERED', 'CHECKED_IN') THEN 1 ELSE 0 END), 0) AS registration_count,
+               COALESCE(SUM(CASE WHEN r.status = 'CHECKED_IN' THEN 1 ELSE 0 END), 0)                   AS check_in_count
+          FROM ticket_type t
+          LEFT JOIN registration r ON r.ticket_id = t.id AND r.deleted = 0
+         WHERE t.event_id = #{eventId}
+           AND t.deleted = 0
+         GROUP BY t.id, t.name
+         ORDER BY t.id ASC
+    </select>
+
+    <select id="selectStock" resultType="com.campus.event.module.stat.vo.StockVO">
+        SELECT t.id              AS ticket_type_id,
+               t.session_id      AS session_id,
+               t.name            AS name,
+               t.type            AS type,
+               t.price           AS price,
+               t.total_stock     AS total_stock,
+               t.available_stock AS available_stock
+          FROM ticket_type t
+         WHERE t.event_id = #{eventId}
+           AND t.deleted = 0
+         ORDER BY t.session_id ASC, t.id ASC
+    </select>
+
+    <!-- 导出包含取消与退票记录：CSV 有「状态」列，名单要能对上账，而不是只给有效票 -->
+    <select id="selectExportRows" resultType="com.campus.event.module.stat.vo.ExportRowVO">
+        SELECT r.registration_no AS registration_no,
+               r.ticket_code     AS ticket_code,
+               u.real_name       AS real_name,
+               u.student_no      AS student_no,
+               s.title           AS session_title,
+               t.name            AS ticket_name,
+               r.amount          AS amount,
+               r.status          AS status,
+               r.created_at      AS created_at,
+               r.check_in_time   AS check_in_time
+          FROM registration r
+          JOIN sys_user u      ON u.id = r.user_id
+          JOIN event_session s ON s.id = r.session_id
+          JOIN ticket_type t   ON t.id = r.ticket_id
+         WHERE r.event_id = #{eventId}
+           AND r.deleted = 0
+         ORDER BY r.id ASC
+    </select>
+
+    <select id="countUsers" resultType="com.campus.event.module.stat.vo.UserCountVO">
+        SELECT COUNT(1) AS total,
+               COALESCE(SUM(CASE WHEN role = 'PARTICIPANT' THEN 1 ELSE 0 END), 0) AS participant,
+               COALESCE(SUM(CASE WHEN role = 'ORGANIZER' THEN 1 ELSE 0 END), 0)   AS organizer,
+               COALESCE(SUM(CASE WHEN role = 'CHECKER' THEN 1 ELSE 0 END), 0)     AS checker,
+               COALESCE(SUM(CASE WHEN role = 'ADMIN' THEN 1 ELSE 0 END), 0)       AS admin
+          FROM sys_user
+         WHERE deleted = 0
+    </select>
+
+    <select id="countEvents" resultType="com.campus.event.module.stat.vo.EventCountVO">
+        SELECT COALESCE(SUM(CASE WHEN status = 'DRAFT' THEN 1 ELSE 0 END), 0)     AS draft,
+               COALESCE(SUM(CASE WHEN status = 'PUBLISHED' THEN 1 ELSE 0 END), 0) AS published,
+               COALESCE(SUM(CASE WHEN status = 'FINISHED' THEN 1 ELSE 0 END), 0)  AS finished,
+               COALESCE(SUM(CASE WHEN status = 'CANCELLED' THEN 1 ELSE 0 END), 0) AS cancelled
+          FROM event_info
+         WHERE deleted = 0
+    </select>
+
+    <select id="countRegistrations" resultType="com.campus.event.module.stat.vo.RegistrationStatVO">
+        SELECT COALESCE(SUM(CASE WHEN status IN ('REGISTERED', 'CHECKED_IN') THEN 1 ELSE 0 END), 0) AS registration_count,
+               COALESCE(SUM(CASE WHEN status = 'CHECKED_IN' THEN 1 ELSE 0 END), 0)                   AS check_in_count,
+               COALESCE(SUM(CASE WHEN status = 'CANCELLED' THEN 1 ELSE 0 END), 0)                    AS cancelled_count,
+               COALESCE(SUM(CASE WHEN status = 'REFUNDED' THEN 1 ELSE 0 END), 0)                     AS refunded_count
+          FROM registration
+         WHERE deleted = 0
+    </select>
+
+    <!-- payment_record 没有 deleted 列：流水只写不改，状态机本身就是它的生命周期 -->
+    <select id="sumPaidAmount" resultType="java.math.BigDecimal">
+        SELECT COALESCE(SUM(amount), 0)
+          FROM payment_record
+         WHERE status = 'SUCCESS'
+    </select>
+
+</mapper>
