@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.campus.event.module.notice.mapper.NoticeMapper">
+
+    <!--
+      我的通知（文档 12.4）：点对点与广播一起取。
+      广播的 user_id 为 NULL，只能写 OR user_id IS NULL，等于任何具体值都匹配不到它。
+      notice 没有 deleted 字段（文档 12.5），因此这里不拼逻辑删除条件，写了反而是错的条件。
+    -->
+    <select id="selectMyPage" resultType="com.campus.event.module.notice.vo.NoticeVO">
+        SELECT id,
+               type,
+               title,
+               content,
+               event_id,
+               read_flag,
+               created_at
+          FROM notice
+         WHERE (user_id = #{userId} OR user_id IS NULL)
+        <if test="type != null">
+           AND type = #{type}
+        </if>
+        <if test="readFlag != null">
+           AND read_flag = #{readFlag}
+        </if>
+         ORDER BY created_at DESC, id DESC
+    </select>
+
+    <select id="countUnread" resultType="long">
+        SELECT COUNT(1)
+          FROM notice
+         WHERE (user_id = #{userId} OR user_id IS NULL)
+           AND read_flag = 0
+    </select>
+
+    <!--
+      单条已读（文档 12.5）：本人或广播才允许，条件写在 WHERE 里，
+      影响 0 行即「不存在或不属于你」，两种情形对前端是同一个 10003，不泄露别人的通知 id。
+      故意不加 read_flag = 0：重复点击已读仍然命中同一行，接口保持幂等。
+    -->
+    <update id="markRead">
+        UPDATE notice
+           SET read_flag = 1
+         WHERE id = #{id}
+           AND (user_id = #{userId} OR user_id IS NULL)
+    </update>
+
+    <!-- 全部已读：列表里能看到的都标掉，含广播（广播已读是全局语义，文档 12.5 已接受该简化） -->
+    <update id="markAllRead">
+        UPDATE notice
+           SET read_flag = 1
+         WHERE (user_id = #{userId} OR user_id IS NULL)
+           AND read_flag = 0
+    </update>
+
+    <!--
+      开场提醒扫描（文档 18.1）：场次在 [now, now + 24h) 内开场、报名状态 REGISTERED、
+      场次仍开放、活动仍是 PUBLISHED。
+      NOT EXISTS 以 (user_id, event_id, type) 排除已提醒——notice 表没有 registration_id，
+      同一用户报同一活动的两个场次只会收到第一条提醒，这是表结构决定的取舍，文档 12.5 已说明。
+      排序列 + LIMIT 让每条提醒按开场时间先到先发，避免一次任务把整批名额用完之后面的场次永远排不上。
+    -->
+    <select id="selectRemindTargets" resultType="com.campus.event.module.notice.vo.RemindTargetVO">
+        SELECT r.id           AS registration_id,
+               r.user_id      AS user_id,
+               r.event_id     AS event_id,
+               e.title        AS event_title,
+               s.title        AS session_title,
+               s.venue_name   AS venue_name,
+               s.start_time   AS start_time
+          FROM registration r
+          JOIN event_session s ON s.id = r.session_id AND s.deleted = 0
+          JOIN event_info e ON e.id = r.event_id AND e.deleted = 0
+         WHERE r.status = 'REGISTERED'
+           AND r.deleted = 0
+           AND s.status = 'OPEN'
+           AND e.status = 'PUBLISHED'
+           AND s.start_time &gt;= #{from}
+           AND s.start_time &lt; #{to}
+           AND NOT EXISTS (SELECT 1
+                             FROM notice n
+                            WHERE n.user_id = r.user_id
+                              AND n.event_id = r.event_id
+                              AND n.type = 'EVENT_REMINDER')
+         ORDER BY s.start_time ASC, r.id ASC
+         LIMIT #{limit}
+    </select>
+
+    <!--
+      批量写提醒：前端一次任务可能是几百条，逐条 insert 的往返开销比一条多组 VALUES 大得多。
+      created_at 不写，取表默认值 CURRENT_TIMESTAMP，避免应用与数据库两个时钟打架。
+    -->
+    <insert id="insertBatch">
+        INSERT INTO notice (user_id, event_id, type, title, content, read_flag)
+        VALUES
+        <foreach collection="list" item="item" separator=",">
+            (#{item.userId}, #{item.eventId}, #{item.type}, #{item.title}, #{item.content}, #{item.readFlag})
+        </foreach>
+    </insert>
+
+</mapper>
