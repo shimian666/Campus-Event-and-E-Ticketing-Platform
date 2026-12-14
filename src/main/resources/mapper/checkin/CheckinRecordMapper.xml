@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.campus.event.module.checkin.mapper.CheckinRecordMapper">
+
+    <!--
+      M8 的读 SQL。三条口径（文档 11.1、11.4.3）：
+        报名数 = status IN ('REGISTERED','CHECKED_IN') 且 deleted = 0
+        签到数 = status = 'CHECKED_IN'
+        到场率不在 SQL 里拼字符串，由 Service 用两个计数算，与 M10 的写法一致
+      失败的核验记录 registration_id 为 NULL，因此所有 JOIN 报名表的列一律 LEFT JOIN。
+    -->
+
+    <select id="selectEventBrief" resultType="com.campus.event.module.checkin.vo.CheckinEventBriefVO">
+        SELECT id, title, organizer_id
+          FROM event_info
+         WHERE id = #{eventId}
+           AND deleted = 0
+    </select>
+
+    <!--
+      核验记录分页。失败记录没有 registration_id，活动归属经场次反查（e 走 s.event_id），
+      这样「无效票码」的扫码也能按活动筛出来。
+    -->
+    <select id="selectRecordPage" resultType="com.campus.event.module.checkin.vo.CheckinRecordItemVO">
+        SELECT c.id,
+               c.ticket_code,
+               c.registration_id,
+               u.real_name AS holder_name,
+               c.result,
+               c.message,
+               c.device_info,
+               c.checker_id,
+               ck.real_name AS checker_name,
+               c.session_id,
+               s.title      AS session_title,
+               c.created_at
+          FROM check_in_record c
+          LEFT JOIN registration r ON r.id = c.registration_id
+          LEFT JOIN sys_user u ON u.id = r.user_id
+          LEFT JOIN sys_user ck ON ck.id = c.checker_id
+          LEFT JOIN event_session s ON s.id = c.session_id
+          LEFT JOIN event_info e ON e.id = s.event_id
+         WHERE 1 = 1
+        <if test="eventId != null">
+           AND e.id = #{eventId}
+        </if>
+        <if test="sessionId != null">
+           AND c.session_id = #{sessionId}
+        </if>
+        <if test="result != null">
+           AND c.result = #{result}
+        </if>
+        <if test="organizerId != null">
+           AND e.organizer_id = #{organizerId}
+        </if>
+         ORDER BY c.id DESC
+    </select>
+
+    <!-- 汇总段：LEFT JOIN 保证零报名的活动也返回一行 0，而不是空对象 -->
+    <select id="selectOverview" resultType="com.campus.event.module.checkin.vo.CheckinStatisticsVO">
+        SELECT e.id    AS event_id,
+               e.title AS event_title,
+               COALESCE(SUM(CASE WHEN r.status IN ('REGISTERED', 'CHECKED_IN') THEN 1 ELSE 0 END), 0) AS registration_count,
+               COALESCE(SUM(CASE WHEN r.status = 'CHECKED_IN' THEN 1 ELSE 0 END), 0)                   AS check_in_count,
+               COALESCE(SUM(CASE WHEN r.status = 'CANCELLED' THEN 1 ELSE 0 END), 0)                    AS cancelled_count,
+               COALESCE(SUM(CASE WHEN r.status = 'REFUNDED' THEN 1 ELSE 0 END), 0)                     AS refunded_count
+          FROM event_info e
+          LEFT JOIN registration r ON r.event_id = e.id AND r.deleted = 0
+        <if test="sessionId != null">
+               AND r.session_id = #{sessionId}
+        </if>
+         WHERE e.id = #{eventId}
+           AND e.deleted = 0
+         GROUP BY e.id, e.title
+    </select>
+
+    <select id="selectSessionStats" resultType="com.campus.event.module.checkin.vo.CheckinSessionStatVO">
+        SELECT s.id       AS session_id,
+               s.title    AS title,
+               s.capacity AS capacity,
+               s.booked   AS booked,
+               COALESCE(SUM(CASE WHEN r.status IN ('REGISTERED', 'CHECKED_IN') THEN 1 ELSE 0 END), 0) AS registration_count,
+               COALESCE(SUM(CASE WHEN r.status = 'CHECKED_IN' THEN 1 ELSE 0 END), 0)                   AS check_in_count
+          FROM event_session s
+          LEFT JOIN registration r ON r.session_id = s.id AND r.deleted = 0
+         WHERE s.event_id = #{eventId}
+           AND s.deleted = 0
+        <if test="sessionId != null">
+           AND s.id = #{sessionId}
+        </if>
+         GROUP BY s.id, s.title, s.capacity, s.booked, s.start_time
+         ORDER BY s.start_time ASC, s.id ASC
+    </select>
+
+    <select id="selectTicketTypeStats" resultType="com.campus.event.module.checkin.vo.CheckinTicketTypeStatVO">
+        SELECT t.id   AS ticket_type_id,
+               t.name AS name,
+               COALESCE(SUM(CASE WHEN r.status IN ('REGISTERED', 'CHECKED_IN') THEN 1 ELSE 0 END), 0) AS registration_count,
+               COALESCE(SUM(CASE WHEN r.status = 'CHECKED_IN' THEN 1 ELSE 0 END), 0)                   AS check_in_count
+          FROM ticket_type t
+          LEFT JOIN registration r ON r.ticket_id = t.id AND r.deleted = 0
+        <if test="sessionId != null">
+               AND r.session_id = #{sessionId}
+        </if>
+         WHERE t.event_id = #{eventId}
+           AND t.deleted = 0
+         GROUP BY t.id, t.name
+         ORDER BY t.id ASC
+    </select>
+
+    <!-- 导出包含取消与退票记录：名单要能对上账，而不是只给到场的人 -->
+    <select id="selectExportRows" resultType="com.campus.event.module.checkin.vo.CheckinExportRowVO">
+        SELECT r.registration_no AS registration_no,
+               r.ticket_code     AS ticket_code,
+               u.real_name       AS real_name,
+               u.student_no      AS student_no,
+               s.title           AS session_title,
+               t.name            AS ticket_type_name,
+               r.status          AS status,
+               r.check_in_time   AS check_in_time
+          FROM registration r
+          JOIN sys_user u      ON u.id = r.user_id
+          JOIN event_session s ON s.id = r.session_id
+          LEFT JOIN ticket_type t ON t.id = r.ticket_id
+         WHERE r.event_id = #{eventId}
+           AND r.deleted = 0
+        <if test="sessionId != null">
+           AND r.session_id = #{sessionId}
+        </if>
+         ORDER BY s.start_time ASC, r.id ASC
+    </select>
+
+</mapper>

@@ -41,6 +41,12 @@ jwt:
   # 24 小时，与文档 3.4.1 的 exp 一致
   expire-seconds: 86400
 
+checkin:
+  # 文档 11.6 / 18.3：开场前多少分钟可入场、场次结束后多少分钟停止核验。
+  # M6 的 canCheckIn 与 M8 的扫码判定读同一份配置，不在代码里硬编码
+  early-minutes: 60
+  late-minutes: 0
+
 app:
   upload:
     # 图片落盘根目录，实际文件在 {dir}/{yyyyMM}/{uuid}.{ext}；

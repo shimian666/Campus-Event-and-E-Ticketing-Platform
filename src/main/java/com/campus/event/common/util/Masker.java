@@ -20,4 +20,18 @@ public final class Masker {
         }
         return phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
     }
+
+    /**
+     * 姓名只留姓氏：张三 → 张*。单字姓名原样返回，空值给「同学」（文档 11.4.1 的 holderName）。
+     *
+     * <p>票面、核验结果、核验记录列表三处都要显示持票人，规则必须一致，
+     * 因此放在公共层，不在各模块各写一份。
+     */
+    public static String name(String realName) {
+        if (realName == null || realName.isBlank()) {
+            return "同学";
+        }
+        String trimmed = realName.trim();
+        return trimmed.length() == 1 ? trimmed : trimmed.substring(0, 1) + "*";
+    }
 }

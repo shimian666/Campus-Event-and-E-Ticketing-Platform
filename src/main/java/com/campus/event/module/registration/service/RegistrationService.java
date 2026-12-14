@@ -6,6 +6,7 @@ import com.campus.event.module.registration.dto.MyRegistrationQuery;
 import com.campus.event.module.registration.dto.RegistrationCreateRequest;
 import com.campus.event.module.registration.vo.CancelResultVO;
 import com.campus.event.module.registration.vo.CheckinRecordVO;
+import com.campus.event.module.registration.vo.CheckinTicketVO;
 import com.campus.event.module.registration.vo.EventRegistrationItemVO;
 import com.campus.event.module.registration.vo.MyRegistrationItemVO;
 import com.campus.event.module.registration.vo.RegistrationCreatedVO;
@@ -123,4 +124,27 @@ public interface RegistrationService {
      * M7 下单前用它提前拦住「免费票已报名又要买付费票」的情况，真正兜底仍是唯一索引。
      */
     boolean hasActiveRegistration(Long sessionId);
+
+    // ---------- 以下三个方法供 M8 现场核验调用（文档 11.4.2） ----------
+
+    /**
+     * 按票码取核验快照。票码不存在（或被逻辑删除）返回 null，由 M8 返回 INVALID / 70001。
+     *
+     * <p>只读，不开事务：核验的写操作由 {@link #markCheckedIn} 承担。
+     */
+    CheckinTicketVO findByTicketCode(String ticketCode);
+
+    /**
+     * 按报名 id 取核验快照，供 M8 的手工补签使用。报名不存在返回 null。
+     */
+    CheckinTicketVO findByRegistrationId(Long registrationId);
+
+    /**
+     * 核验签到（文档 11.4.2 第 6、7 步）：只把 REGISTERED 改成 CHECKED_IN，并写 check_in_time。
+     *
+     * <p>返回 true 表示本次调用抢到了签到权；false 表示已被他人签到或票已失效，
+     * 调用方按 DUPLICATE / 70002 处理。判定与写入必须是同一条条件 UPDATE，
+     * 两个检票口并发扫同一张票时只有一个能返回 true。
+     */
+    boolean markCheckedIn(Long registrationId);
 }

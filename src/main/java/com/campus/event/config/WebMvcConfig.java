@@ -18,7 +18,7 @@ import java.nio.file.Paths;
  * 是同一个路径前缀下靠 HTTP 方法区分的，excludePathPatterns 表达不了这一点。
  */
 @Configuration
-@EnableConfigurationProperties(UploadProperties.class)
+@EnableConfigurationProperties({UploadProperties.class, CheckinProperties.class})
 public class WebMvcConfig implements WebMvcConfigurer {
 
     private final TokenInterceptor tokenInterceptor;

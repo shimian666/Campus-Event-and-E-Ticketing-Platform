@@ -7,6 +7,7 @@ import com.campus.event.common.exception.ErrorCode;
 import com.campus.event.common.result.PageResult;
 import com.campus.event.common.util.Masker;
 import com.campus.event.common.util.TicketCodeGenerator;
+import com.campus.event.config.CheckinProperties;
 import com.campus.event.module.event.enums.EventStatus;
 import com.campus.event.module.notice.enums.NoticeType;
 import com.campus.event.module.notice.service.NoticeService;
@@ -21,6 +22,7 @@ import com.campus.event.module.registration.service.RegistrationService;
 import com.campus.event.module.registration.vo.BookingContextVO;
 import com.campus.event.module.registration.vo.CancelResultVO;
 import com.campus.event.module.registration.vo.CheckinRecordVO;
+import com.campus.event.module.registration.vo.CheckinTicketVO;
 import com.campus.event.module.registration.vo.EventRegistrationItemVO;
 import com.campus.event.module.registration.vo.MyRegistrationItemVO;
 import com.campus.event.module.registration.vo.RegistrationCreatedVO;
@@ -93,17 +95,20 @@ public class RegistrationServiceImpl implements RegistrationService {
     private final TicketService ticketService;
     private final NoticeService noticeService;
     private final TicketCodeGenerator codeGenerator;
+    private final CheckinProperties checkinProperties;
     private final TransactionTemplate transactionTemplate;
 
     public RegistrationServiceImpl(RegistrationMapper registrationMapper,
                                    TicketService ticketService,
                                    NoticeService noticeService,
                                    TicketCodeGenerator codeGenerator,
+                                   CheckinProperties checkinProperties,
                                    PlatformTransactionManager transactionManager) {
         this.registrationMapper = registrationMapper;
         this.ticketService = ticketService;
         this.noticeService = noticeService;
         this.codeGenerator = codeGenerator;
+        this.checkinProperties = checkinProperties;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
@@ -409,6 +414,25 @@ public class RegistrationServiceImpl implements RegistrationService {
         return registrationMapper.selectActiveByUserAndSession(user.id(), sessionId) != null;
     }
 
+    // ---------- 供 M8 调用（文档 11.4.2） ----------
+
+    @Override
+    public CheckinTicketVO findByTicketCode(String ticketCode) {
+        String code = trimToNull(ticketCode);
+        return code == null ? null : registrationMapper.selectCheckinTicketByCode(code);
+    }
+
+    @Override
+    public CheckinTicketVO findByRegistrationId(Long registrationId) {
+        return registrationId == null ? null : registrationMapper.selectCheckinTicketById(registrationId);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean markCheckedIn(Long registrationId) {
+        return registrationMapper.markCheckedIn(registrationId) > 0;
+    }
+
     // ---------- 判定口径（文档 9.7） ----------
 
     /** 已收到票但未入场，才谈得上取消与签到。 */
@@ -421,14 +445,14 @@ public class RegistrationServiceImpl implements RegistrationService {
                 && now.isBefore(startTime.minusHours(BizConstants.CANCEL_BEFORE_START_HOURS));
     }
 
-    /** 入场时间窗：[开场前 60 分钟, 场次结束]，两端都含。 */
+    /** 入场时间窗：[开场前 early-minutes, 场次结束 + late-minutes]，两端都含（文档 11.6）。 */
     private boolean checkinable(RegistrationStatus status, LocalDateTime startTime, LocalDateTime endTime) {
         if (status != RegistrationStatus.REGISTERED || startTime == null || endTime == null) {
             return false;
         }
         LocalDateTime now = LocalDateTime.now();
-        return !now.isBefore(startTime.minusMinutes(BizConstants.CHECKIN_EARLY_MINUTES))
-                && !now.isAfter(endTime.plusMinutes(BizConstants.CHECKIN_LATE_MINUTES));
+        return !now.isBefore(startTime.minusMinutes(checkinProperties.getEarlyMinutes()))
+                && !now.isAfter(endTime.plusMinutes(checkinProperties.getLateMinutes()));
     }
 
     /** 可取消的具体拒绝理由，顺序即提示优先级。 */
@@ -622,11 +646,7 @@ public class RegistrationServiceImpl implements RegistrationService {
 
     /** 票面只显示姓氏：张三 → 张*，单字姓名原样返回。 */
     private String maskName(String realName) {
-        String name = trimToNull(realName);
-        if (name == null) {
-            return "同学";
-        }
-        return name.length() == 1 ? name : name.substring(0, 1) + "*";
+        return Masker.name(realName);
     }
 
     /** 学号脱敏：20231234 → 2023****34。 */

@@ -6,6 +6,7 @@ import com.campus.event.module.registration.entity.Registration;
 import com.campus.event.module.registration.enums.RegistrationStatus;
 import com.campus.event.module.registration.vo.BookingContextVO;
 import com.campus.event.module.registration.vo.CheckinRecordVO;
+import com.campus.event.module.registration.vo.CheckinTicketVO;
 import com.campus.event.module.registration.vo.EventRegistrationItemVO;
 import com.campus.event.module.registration.vo.MyRegistrationItemVO;
 import com.campus.event.module.registration.vo.RegistrationDetailVO;
@@ -92,4 +93,18 @@ public interface RegistrationMapper extends BaseMapper<Registration> {
      * 只命中 REGISTERED，已签到（已消费）与已取消的报名影响 0 行。
      */
     int refund(@Param("id") Long id);
+
+    // ---------- 以下三个方法供 M8 现场核验调用（文档 11.4.2） ----------
+
+    /** 按票码取核验快照，票码不存在或报名已逻辑删除返回 null。 */
+    CheckinTicketVO selectCheckinTicketByCode(@Param("ticketCode") String ticketCode);
+
+    /** 按报名 id 取核验快照，手工补签用。 */
+    CheckinTicketVO selectCheckinTicketById(@Param("registrationId") Long registrationId);
+
+    /**
+     * 核验签到的条件更新：只命中 REGISTERED。
+     * 影响 1 行的是本次扫码的成功者，影响 0 行说明已被签到或被取消（文档 11.4.2 第 6 步）。
+     */
+    int markCheckedIn(@Param("id") Long id);
 }

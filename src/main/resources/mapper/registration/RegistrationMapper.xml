@@ -269,4 +269,60 @@
            AND deleted = 0
     </update>
 
+    <!--
+      M8 核验快照（文档 11.4.2）。一条 SQL 取齐判定要的所有事实，判定顺序里不再二次查库。
+      票种与用户用 LEFT JOIN：票种被逻辑删除、账号被删时仍要能读出票面并完成判定。
+      session 状态不参与判定——场次关闭只挡新报名，已报名的仍可入场（文档 7.4.4）。
+    -->
+    <sql id="checkinTicketColumns">
+        SELECT r.id            AS registration_id,
+               r.registration_no,
+               r.ticket_code,
+               r.user_id,
+               u.real_name     AS holder_name,
+               e.id            AS event_id,
+               e.title         AS event_title,
+               e.organizer_id  AS organizer_id,
+               s.id            AS session_id,
+               s.title         AS session_title,
+               s.start_time    AS session_start,
+               s.end_time      AS session_end,
+               t.name          AS ticket_type_name,
+               r.status        AS status,
+               r.check_in_time AS check_in_time
+          FROM registration r
+          JOIN event_info e ON e.id = r.event_id
+          JOIN event_session s ON s.id = r.session_id
+          LEFT JOIN ticket_type t ON t.id = r.ticket_id
+          LEFT JOIN sys_user u ON u.id = r.user_id
+    </sql>
+
+    <select id="selectCheckinTicketByCode" resultType="com.campus.event.module.registration.vo.CheckinTicketVO">
+        <include refid="checkinTicketColumns"/>
+         WHERE r.ticket_code = #{ticketCode}
+           AND r.deleted = 0
+         LIMIT 1
+    </select>
+
+    <select id="selectCheckinTicketById" resultType="com.campus.event.module.registration.vo.CheckinTicketVO">
+        <include refid="checkinTicketColumns"/>
+         WHERE r.id = #{registrationId}
+           AND r.deleted = 0
+         LIMIT 1
+    </select>
+
+    <!--
+      核验签到（文档 11.4.2 第 6、7 步）。判断与写入是同一条语句：
+      两个检票口同时扫同一张票，只有一个能把 status 改成 CHECKED_IN，另一个影响 0 行按重复处理。
+    -->
+    <update id="markCheckedIn">
+        UPDATE registration
+           SET status        = 'CHECKED_IN',
+               check_in_time = NOW(),
+               version       = version + 1
+         WHERE id = #{id}
+           AND status = 'REGISTERED'
+           AND deleted = 0
+    </update>
+
 </mapper>
