@@ -22,3 +22,10 @@ mybatis-plus:
       logic-delete-field: deleted
       logic-delete-value: 1
       logic-not-delete-value: 0
+
+jwt:
+  # 生产必须走环境变量 JWT_SECRET（文档 19.1 S2：密钥不得进仓库）；
+  # 这里给的是本地开发默认值，长度已满足 HS256 的 32 字节要求
+  secret: ${JWT_SECRET:campus-event-local-dev-secret-0123456789}
+  # 24 小时，与文档 3.4.1 的 exp 一致
+  expire-seconds: 86400
