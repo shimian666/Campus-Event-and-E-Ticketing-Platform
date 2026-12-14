@@ -6,3 +6,38 @@ spring:
     url: "jdbc:mysql://localhost:3306/campus_event?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai"
     username: ${DB_USER:root}
     password: ${DB_PASSWORD:}
+  # 启动执行建表脚本；schema.sql 内全部使用 CREATE TABLE IF NOT EXISTS，可反复执行（文档 18.3）
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:db/schema.sql
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+    db-config:
+      logic-delete-field: deleted      # 业务表统一逻辑删除列
+      logic-delete-value: 1
+      logic-not-delete-value: 0
+  mapper-locations: classpath*:mapper/**/*.xml
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+server:
+  port: 8080
+
+# 业务口径配置（文档 18.3）：一律放在配置里，不硬编码在代码中
+order:
+  expire-minutes: 15
+checkin:
+  early-minutes: 60
+
+# 鉴权接缝：正式环境必须为 false，只有本地 dev profile 才允许用请求头模拟登录。
+# M1 的 JwtAuthenticationFilter 接入后，把 CurrentUser 里的读取逻辑换成 SecurityContext 即可。
+app:
+  auth:
+    dev-fallback: false

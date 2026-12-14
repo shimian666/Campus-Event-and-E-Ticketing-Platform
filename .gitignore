@@ -30,3 +30,22 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### WorkBuddy 会话数据（个人本地文件，不入库） ###
+.workbuddy/
+
+### 编译产物 / 日志 ###
+*.class
+*.jar
+!.mvn/wrapper/maven-wrapper.jar
+*.log
+logs/
+hs_err_pid*
+replay_pid*
+
+### 系统 / 编辑器杂项 ###
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~

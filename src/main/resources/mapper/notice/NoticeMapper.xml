@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.campus.event.module.notice.mapper.NoticeMapper">
+
+    <!-- 列名显式列出，不用 SELECT *：加字段时能立刻发现漏改 -->
+    <sql id="Base_Columns">
+        id, user_id, event_id, type, title, content, read_flag, created_at
+    </sql>
+
+    <!-- 点对点 + 广播的统一可见范围，列表与计数必须共用，否则 total 与 records 会对不上 -->
+    <sql id="Visible_Scope">
+        (user_id = #{userId} OR user_id IS NULL)
+    </sql>
+
+    <select id="selectPageByUser" resultType="com.campus.event.module.notice.entity.Notice">
+        SELECT
+        <include refid="Base_Columns"/>
+        FROM notice
+        <where>
+            <include refid="Visible_Scope"/>
+            <if test="type != null and type != ''">
+                AND type = #{type}
+            </if>
+            <if test="readFlag != null">
+                AND read_flag = #{readFlag}
+            </if>
+        </where>
+        ORDER BY created_at DESC, id DESC
+        LIMIT #{size} OFFSET #{offset}
+    </select>
+
+    <select id="countByUser" resultType="long">
+        SELECT COUNT(1)
+        FROM notice
+        <where>
+            <include refid="Visible_Scope"/>
+            <if test="type != null and type != ''">
+                AND type = #{type}
+            </if>
+            <if test="readFlag != null">
+                AND read_flag = #{readFlag}
+            </if>
+        </where>
+    </select>
+
+    <select id="countUnread" resultType="int">
+        SELECT COUNT(1)
+        FROM notice
+        WHERE (user_id = #{userId} OR user_id IS NULL)
+          AND read_flag = 0
+    </select>
+
+    <!-- 归属校验写在 WHERE 里：不是本人的通知（且不是广播）影响 0 行，由 Service 抛 10003，
+         避免「先查后比」的越权漏洞（文档 3.4） -->
+    <update id="markRead">
+        UPDATE notice
+        SET read_flag = 1
+        WHERE id = #{id}
+          AND (user_id = #{userId} OR user_id IS NULL)
+    </update>
+
+    <update id="markAllRead">
+        UPDATE notice
+        SET read_flag = 1
+        WHERE (user_id = #{userId} OR user_id IS NULL)
+          AND read_flag = 0
+    </update>
+
+</mapper>

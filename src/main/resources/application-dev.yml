@@ -1,0 +1,14 @@
+# 本地开发 profile：./mvnw spring-boot:run -Dspring-boot.run.profiles=dev
+#
+# 打开 dev-fallback 后，未接入 JWT 阶段可以用请求头模拟登录：
+#   X-User-Id: 15
+#   X-User-Role: PARTICIPANT | ORGANIZER | CHECKER | ADMIN
+# 一旦 M1 的 JwtAuthenticationFilter 落地，本文件里的开关即失效（CurrentUser 改读 SecurityContext），
+# 不要把它带进测试环境或演示环境。
+app:
+  auth:
+    dev-fallback: true
+
+logging:
+  level:
+    com.campus.event: debug
