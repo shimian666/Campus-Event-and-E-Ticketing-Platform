@@ -35,8 +35,9 @@ public class TokenInterceptor implements HandlerInterceptor {
     private static final String HEADER = "Authorization";
     private static final String BEARER = "Bearer ";
 
-    /** 完全匿名：注册、登录。 */
-    private static final List<String> ANONYMOUS_PATHS = List.of("/api/auth/register", "/api/auth/login");
+    /** 完全匿名：注册、登录，以及模拟网关的支付回调（文档 10.4.3「内网 / 模拟放行」）。 */
+    private static final List<String> ANONYMOUS_PATHS =
+            List.of("/api/auth/register", "/api/auth/login", "/api/payments/callback");
 
     /**
      * 匿名可读：活动列表与详情、活动下的场次列表（文档 6.2、7.3）。

@@ -1,0 +1,249 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.campus.event.module.order.mapper.OrderMapper">
+
+    <!--
+      下单事务的场次快照（文档 10.4.1 校验表第一行）。
+      场次与活动都带 deleted = 0：已删除的活动不能再下单。
+      票种校验交给 M5 的 requireBookable，这里只回答「场次还能不能卖」。
+    -->
+    <select id="selectOrderContext" resultType="com.campus.event.module.order.vo.OrderContextVO">
+        SELECT s.id         AS session_id,
+               s.title      AS session_title,
+               s.start_time AS start_time,
+               s.end_time   AS end_time,
+               s.capacity   AS capacity,
+               s.booked     AS booked,
+               s.status     AS session_status,
+               s.venue_name AS venue_name,
+               e.id         AS event_id,
+               e.title      AS event_title,
+               e.status     AS event_status
+          FROM event_session s
+          JOIN event_info e ON e.id = s.event_id AND e.deleted = 0
+         WHERE s.id = #{sessionId}
+           AND s.deleted = 0
+    </select>
+
+    <!-- 分钟内的订单条数：只作 order_no 的序号种子 -->
+    <select id="countByMinute" resultType="long">
+        SELECT COUNT(1)
+          FROM ticket_order
+         WHERE created_at &gt;= #{minute}
+           AND created_at &lt; DATE_ADD(#{minute}, INTERVAL 1 MINUTE)
+    </select>
+
+    <!-- 进行中的订单：PENDING / PAID 都算占用，与 active_session 生成列同口径 -->
+    <select id="selectActiveByUserAndSession" resultType="com.campus.event.module.order.entity.TicketOrder">
+        SELECT *
+          FROM ticket_order
+         WHERE user_id = #{userId}
+           AND session_id = #{sessionId}
+           AND status IN ('PENDING', 'PAID')
+           AND deleted = 0
+         LIMIT 1
+    </select>
+
+    <!--
+      订单详情（文档 10.3 第 3 条）。
+      明细与报名用 LEFT JOIN：未支付时 registration_id 为 NULL，
+      票种被下架或逻辑删除后历史订单仍要能看到成交快照。
+    -->
+    <select id="selectDetail" resultType="com.campus.event.module.order.vo.OrderDetailVO">
+        SELECT o.id,
+               o.order_no,
+               o.user_id,
+               o.event_id,
+               e.title        AS event_title,
+               e.cover_url    AS cover_url,
+               e.organizer_id AS organizer_id,
+               o.session_id,
+               s.title        AS session_title,
+               s.venue_name   AS venue_name,
+               s.start_time   AS start_time,
+               s.end_time     AS end_time,
+               i.ticket_id    AS ticket_type_id,
+               i.ticket_name  AS ticket_type_name,
+               t.refundable   AS refundable,
+               o.amount,
+               o.status,
+               o.pay_channel,
+               o.pay_time,
+               o.expire_time,
+               o.created_at,
+               o.registration_id,
+               r.registration_no,
+               r.ticket_code,
+               r.status          AS registration_status
+          FROM ticket_order o
+          JOIN event_info e ON e.id = o.event_id
+          JOIN event_session s ON s.id = o.session_id
+          LEFT JOIN order_item i ON i.order_id = o.id
+          LEFT JOIN ticket_type t ON t.id = i.ticket_id
+          LEFT JOIN registration r ON r.id = o.registration_id
+         WHERE o.deleted = 0
+        <if test="id != null">
+           AND o.id = #{id}
+        </if>
+        <if test="orderNo != null">
+           AND o.order_no = #{orderNo}
+        </if>
+         LIMIT 1
+    </select>
+
+    <!--
+      我的订单（文档 10.3 第 2 条）。
+      报名状态与 refundable 一并取出，canRefund 由 Service 算，不写进 SQL。
+    -->
+    <select id="selectMyPage" resultType="com.campus.event.module.order.vo.OrderListItemVO">
+        SELECT o.id,
+               o.order_no,
+               o.event_id,
+               e.title       AS event_title,
+               e.cover_url   AS cover_url,
+               o.session_id,
+               s.title       AS session_title,
+               s.venue_name  AS venue_name,
+               s.start_time  AS start_time,
+               s.end_time    AS end_time,
+               i.ticket_name AS ticket_type_name,
+               o.amount,
+               o.status,
+               o.pay_time,
+               o.expire_time,
+               o.created_at,
+               t.refundable,
+               r.status      AS registration_status
+          FROM ticket_order o
+          JOIN event_info e ON e.id = o.event_id
+          JOIN event_session s ON s.id = o.session_id
+          LEFT JOIN order_item i ON i.order_id = o.id
+          LEFT JOIN ticket_type t ON t.id = i.ticket_id
+          LEFT JOIN registration r ON r.id = o.registration_id
+         WHERE o.user_id = #{userId}
+           AND o.deleted = 0
+        <if test="status != null">
+           AND o.status = #{status}
+        </if>
+         ORDER BY o.created_at DESC, o.id DESC
+    </select>
+
+    <!--
+      占名额：与 M6 报名同一条 SQL，条件写在 WHERE 里（文档 10.4.1 校验表）。
+      为什么两个模块各写一份：模块之间只通过 Service 协作，M7 不调 M6 的 Mapper。
+    -->
+    <update id="bookSeat">
+        UPDATE event_session
+           SET booked     = booked + 1,
+               version    = version + 1,
+               updated_at = NOW()
+         WHERE id = #{sessionId}
+           AND booked &lt; capacity
+           AND status = 'OPEN'
+           AND deleted = 0
+    </update>
+
+    <!-- 回补名额：booked > 0 防止重复回补把计数减成负数 -->
+    <update id="releaseSeat">
+        UPDATE event_session
+           SET booked     = booked - 1,
+               version    = version + 1,
+               updated_at = NOW()
+         WHERE id = #{sessionId}
+           AND booked &gt; 0
+           AND deleted = 0
+    </update>
+
+    <!--
+      PENDING → PAID。registration_id 同时回填，uk_order_registration 保证一报名一订单；
+      影响 0 行说明已被并发支付、已取消或已关单，调用方据此抛 60004 / 60002。
+    -->
+    <update id="markPaid">
+        UPDATE ticket_order
+           SET status          = 'PAID',
+               registration_id = #{registrationId},
+               pay_channel     = #{channel},
+               pay_time        = NOW(),
+               updated_at      = NOW()
+         WHERE id = #{id}
+           AND status = 'PENDING'
+           AND deleted = 0
+    </update>
+
+    <!-- PENDING → CANCELLED；userId 为空表示管理员代操作 -->
+    <update id="markCancelled">
+        UPDATE ticket_order
+           SET status     = 'CANCELLED',
+               updated_at = NOW()
+         WHERE id = #{id}
+           AND status = 'PENDING'
+           AND deleted = 0
+        <if test="userId != null">
+           AND user_id = #{userId}
+        </if>
+    </update>
+
+    <!-- PENDING → EXPIRED，扫描条件与 selectExpireIds 完全一致，避免「选中了却关不掉」 -->
+    <update id="markExpired">
+        UPDATE ticket_order
+           SET status     = 'EXPIRED',
+               updated_at = NOW()
+         WHERE id = #{id}
+           AND status = 'PENDING'
+           AND expire_time IS NOT NULL
+           AND expire_time &lt; NOW()
+           AND deleted = 0
+    </update>
+
+    <!-- PAID → REFUNDED（文档 10.4.5 退款事务第一步） -->
+    <update id="markRefunded">
+        UPDATE ticket_order
+           SET status     = 'REFUNDED',
+               updated_at = NOW()
+         WHERE id = #{id}
+           AND status = 'PAID'
+           AND deleted = 0
+    </update>
+
+    <!-- 退款判定的完整快照：订单、报名、票种、场次四张表各取必要列 -->
+    <select id="selectRefundContext" resultType="com.campus.event.module.order.vo.RefundContextVO">
+        SELECT o.id              AS order_id,
+               o.order_no        AS order_no,
+               o.user_id         AS user_id,
+               o.amount          AS amount,
+               o.status          AS status,
+               o.event_id        AS event_id,
+               e.title           AS event_title,
+               o.session_id      AS session_id,
+               s.title           AS session_title,
+               s.start_time      AS start_time,
+               i.ticket_id       AS ticket_id,
+               t.refundable      AS refundable,
+               o.registration_id AS registration_id,
+               r.status          AS registration_status
+          FROM ticket_order o
+          JOIN event_info e ON e.id = o.event_id
+          JOIN event_session s ON s.id = o.session_id
+          LEFT JOIN order_item i ON i.order_id = o.id
+          LEFT JOIN ticket_type t ON t.id = i.ticket_id
+          LEFT JOIN registration r ON r.id = o.registration_id
+         WHERE o.id = #{id}
+           AND o.deleted = 0
+    </select>
+
+    <!--
+      超时未支付的订单，走 idx_order_status_expire；
+      按 id 升序，多实例同时跑任务时加锁顺序一致。
+    -->
+    <select id="selectExpireIds" resultType="long">
+        SELECT id
+          FROM ticket_order
+         WHERE status = 'PENDING'
+           AND expire_time IS NOT NULL
+           AND expire_time &lt; NOW()
+           AND deleted = 0
+         ORDER BY id ASC
+         LIMIT #{limit}
+    </select>
+
+</mapper>

@@ -27,6 +27,9 @@ public final class BizConstants {
     /** 下单后多少分钟未支付由 OrderExpireTask 关单并回补库存 */
     public static final int ORDER_EXPIRE_MINUTES = 15;
 
+    /** 超时关单每一批处理的订单数，逐单独立事务（文档 18.2） */
+    public static final int ORDER_EXPIRE_BATCH_SIZE = 200;
+
     /** 开场前多少小时停止用户主动取消订单 / 退票 */
     public static final int CANCEL_BEFORE_START_HOURS = 2;
 

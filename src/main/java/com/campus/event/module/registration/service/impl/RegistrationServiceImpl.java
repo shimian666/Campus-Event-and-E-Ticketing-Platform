@@ -136,19 +136,7 @@ public class RegistrationServiceImpl implements RegistrationService {
      * 报名事务主体。任何一步失败都抛异常让整笔回滚，不会留下「扣了库存但没有报名」的孤儿数据。
      */
     private RegistrationCreatedVO doCreate(LoginUser user, RegistrationCreateRequest request, String key) {
-        BookingContextVO context = registrationMapper.selectBookingContext(request.getSessionId());
-        if (context == null) {
-            throw new BizException(ErrorCode.SESSION_NOT_FOUND);
-        }
-        if (!EventStatus.PUBLISHED.name().equals(context.getEventStatus())) {
-            throw new BizException(ErrorCode.EVENT_STATUS_INVALID, eventStatusMessage(context.getEventStatus()));
-        }
-        if (!SessionStatus.OPEN.name().equals(context.getSessionStatus())) {
-            throw new BizException(ErrorCode.SESSION_CLOSED);
-        }
-        if (context.getStartTime() == null || !context.getStartTime().isAfter(LocalDateTime.now())) {
-            throw new BizException(ErrorCode.REGISTRATION_CLOSED);
-        }
+        BookingContextVO context = requireOpenContext(request.getSessionId());
 
         // 票种的可售校验与票面快照由 M5 给出，这里不重复判断售卖窗口与余票
         TicketSnapshotVO ticket = ticketService.requireBookable(request.getTicketTypeId(), request.getSessionId());
@@ -183,6 +171,16 @@ public class RegistrationServiceImpl implements RegistrationService {
      */
     private Registration insertRegistration(Long userId, BookingContextVO context,
                                             TicketSnapshotVO ticket, String key) {
+        BigDecimal amount = ticket.price() == null ? BigDecimal.ZERO : ticket.price();
+        return insertWithRetry(userId, context.getEventId(), context.getSessionId(), ticket.id(), amount, key);
+    }
+
+    /**
+     * 新记录的公共插入逻辑：票码与单号撞唯一键时重新取号，最多 3 次（文档 9.4.2）。
+     * 撞到幂等键与「同一用户同一场次」两个业务唯一键时，直接转成对应的业务结果。
+     */
+    private Registration insertWithRetry(Long userId, Long eventId, Long sessionId,
+                                         Long ticketId, BigDecimal amount, String key) {
         LocalDate today = LocalDate.now();
         DuplicateKeyException last = null;
         for (int attempt = 1; attempt <= CODE_RETRY; attempt++) {
@@ -191,11 +189,11 @@ public class RegistrationServiceImpl implements RegistrationService {
                     () -> registrationMapper.countByDay(today)));
             registration.setTicketCode(codeGenerator.ticketCode());
             registration.setUserId(userId);
-            registration.setEventId(context.getEventId());
-            registration.setSessionId(context.getSessionId());
-            registration.setTicketId(ticket.id());
+            registration.setEventId(eventId);
+            registration.setSessionId(sessionId);
+            registration.setTicketId(ticketId);
             registration.setQuantity(1);
-            registration.setAmount(ticket.price() == null ? BigDecimal.ZERO : ticket.price());
+            registration.setAmount(amount);
             registration.setStatus(RegistrationStatus.REGISTERED);
             registration.setIdempotencyKey(key);
 
@@ -346,6 +344,71 @@ public class RegistrationServiceImpl implements RegistrationService {
         return registrationMapper.selectCheckinRecords(id);
     }
 
+    // ---------- 供 M7 调用（文档第 10 章） ----------
+
+    @Override
+    public RegistrationCreatedVO createForPaidOrder(Long userId, Long sessionId, Long ticketTypeId,
+                                                    BigDecimal amount, String idempotencyKey) {
+        String key = requireIdempotencyKey(idempotencyKey);
+
+        // 回调重放时同一幂等键已经建过报名，直接返回首次结果
+        Registration existing = registrationMapper.selectByIdempotencyKey(key);
+        if (existing != null) {
+            return createdOf(existing.getId());
+        }
+
+        try {
+            return transactionTemplate.execute(status ->
+                    doCreatePaid(userId, sessionId, ticketTypeId, amount, key));
+        } catch (IdempotentReplay replay) {
+            Registration first = registrationMapper.selectByIdempotencyKey(key);
+            if (first == null) {
+                throw new BizException(ErrorCode.DUPLICATE_REQUEST);
+            }
+            return createdOf(first.getId());
+        } catch (DuplicateKeyException e) {
+            throw mapDuplicate(e);
+        }
+    }
+
+    /**
+     * 支付成功后的报名事务（文档 10.4.2 第 4 步）。
+     *
+     * <p>与 {@link #doCreate} 的唯一区别是不碰库存与名额：下单时已经扣过，
+     * 这里再扣一次就会把库存扣成负数，是最容易复现的重复扣减缺陷。
+     */
+    private RegistrationCreatedVO doCreatePaid(Long userId, Long sessionId, Long ticketTypeId,
+                                               BigDecimal amount, String key) {
+        BookingContextVO context = requireOpenContext(sessionId);
+
+        if (registrationMapper.selectActiveByUserAndSession(userId, sessionId) != null) {
+            throw new BizException(ErrorCode.ALREADY_REGISTERED);
+        }
+
+        BigDecimal paidAmount = amount == null ? BigDecimal.ZERO : amount;
+        Registration saved = insertWithRetry(userId, context.getEventId(), sessionId, ticketTypeId, paidAmount, key);
+
+        noticeService.notify(userId, context.getEventId(), NoticeType.REGISTER_SUCCESS,
+                "报名成功",
+                "你已成功报名「" + nullSafe(context.getEventTitle()) + "」" + nullSafe(context.getSessionTitle()));
+
+        return createdOf(saved.getId());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void markRefunded(Long registrationId) {
+        if (registrationMapper.refund(registrationId) == 0) {
+            throw new BizException(ErrorCode.REGISTRATION_STATUS_INVALID, "该报名当前状态不可退票");
+        }
+    }
+
+    @Override
+    public boolean hasActiveRegistration(Long sessionId) {
+        LoginUser user = CurrentUser.require();
+        return registrationMapper.selectActiveByUserAndSession(user.id(), sessionId) != null;
+    }
+
     // ---------- 判定口径（文档 9.7） ----------
 
     /** 已收到票但未入场，才谈得上取消与签到。 */
@@ -483,6 +546,27 @@ public class RegistrationServiceImpl implements RegistrationService {
             throw new BizException(ErrorCode.PARAM_INVALID,
                     "实名信息与账号资料不一致，请先在个人资料中维护真实姓名与学号");
         }
+    }
+
+    /**
+     * 报名与支付前共用的场次校验：活动已发布、场次开放、尚未开场。
+     * 报名（M6）与支付成功建报名（M7）必须同口径，否则会出现「能下单不能支付」的错位。
+     */
+    private BookingContextVO requireOpenContext(Long sessionId) {
+        BookingContextVO context = registrationMapper.selectBookingContext(sessionId);
+        if (context == null) {
+            throw new BizException(ErrorCode.SESSION_NOT_FOUND);
+        }
+        if (!EventStatus.PUBLISHED.name().equals(context.getEventStatus())) {
+            throw new BizException(ErrorCode.EVENT_STATUS_INVALID, eventStatusMessage(context.getEventStatus()));
+        }
+        if (!SessionStatus.OPEN.name().equals(context.getSessionStatus())) {
+            throw new BizException(ErrorCode.SESSION_CLOSED);
+        }
+        if (context.getStartTime() == null || !context.getStartTime().isAfter(LocalDateTime.now())) {
+            throw new BizException(ErrorCode.REGISTRATION_CLOSED);
+        }
+        return context;
     }
 
     private RegistrationStatus parseStatus(String raw) {

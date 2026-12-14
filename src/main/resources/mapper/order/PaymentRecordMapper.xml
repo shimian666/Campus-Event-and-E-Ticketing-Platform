@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.campus.event.module.order.mapper.PaymentRecordMapper">
+
+    <!-- 幂等预检：同一幂等键只能有一条流水（uk_pay_idem） -->
+    <select id="selectByIdempotencyKey" resultType="com.campus.event.module.order.entity.PaymentRecord">
+        SELECT *
+          FROM payment_record
+         WHERE idempotency_key = #{key}
+         LIMIT 1
+    </select>
+
+    <!-- 秒内流水条数：只作 payment_no 的序号种子 -->
+    <select id="countBySecond" resultType="long">
+        SELECT COUNT(1)
+          FROM payment_record
+         WHERE created_at &gt;= #{second}
+           AND created_at &lt; DATE_ADD(#{second}, INTERVAL 1 SECOND)
+    </select>
+
+    <!-- 订单流水列表，按时间正序；失败重试会有多条 -->
+    <select id="selectByOrderId" resultType="com.campus.event.module.order.vo.PaymentVO">
+        SELECT id, payment_no, amount, channel, status, fail_reason, paid_at, created_at
+          FROM payment_record
+         WHERE order_id = #{orderId}
+         ORDER BY id ASC
+    </select>
+
+    <!--
+      退款：把原 SUCCESS 改为 REFUNDED（文档 10.4.5）。
+      active_order 生成列在 SUCCESS 与 REFUNDED 下都取 order_id，
+      所以这里只能改状态，不能新插一条 REFUNDED 流水。
+    -->
+    <update id="markRefundedByOrder">
+        UPDATE payment_record
+           SET status = 'REFUNDED'
+         WHERE order_id = #{orderId}
+           AND status = 'SUCCESS'
+    </update>
+
+    <select id="countRefunded" resultType="long">
+        SELECT COUNT(1)
+          FROM payment_record
+         WHERE order_id = #{orderId}
+           AND status = 'REFUNDED'
+    </select>
+
+    <!-- 成功流水最多一条（uk_pay_active_order），这里取它做支付前的重复预检 -->
+    <select id="selectActiveByOrder" resultType="com.campus.event.module.order.entity.PaymentRecord">
+        SELECT *
+          FROM payment_record
+         WHERE order_id = #{orderId}
+           AND status IN ('SUCCESS', 'REFUNDED')
+         LIMIT 1
+    </select>
+
+</mapper>

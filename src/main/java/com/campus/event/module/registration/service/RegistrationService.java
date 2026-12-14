@@ -12,6 +12,7 @@ import com.campus.event.module.registration.vo.RegistrationCreatedVO;
 import com.campus.event.module.registration.vo.RegistrationDetailVO;
 import com.campus.event.module.registration.vo.TicketVO;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 /**
@@ -89,4 +90,37 @@ public interface RegistrationService {
      * @throws com.campus.event.common.exception.BizException 50002 / 20003
      */
     List<CheckinRecordVO> checkinRecords(Long id);
+
+    // ---------- 以下三个方法供 M7 调用 ----------
+
+    /**
+     * 支付成功后生成报名（文档 10.4.2 第 4 步）：库存与名额在下单时已经扣过，
+     * 这里只写 registration 与通知，绝不再扣一次。
+     *
+     * <p>仍会复检活动与场次是否还开放：下单后 15 分钟内活动被取消、场次被关闭或已开场时，
+     * 支付必须整笔回滚，不能给一张已经作废的票。
+     *
+     * @param userId         持票人，取订单的 user_id，不取当前登录身份（回调场景没有登录态）
+     * @param sessionId      订单的场次
+     * @param ticketTypeId   订单明细里的票种
+     * @param amount         订单金额，退票按这个金额计算
+     * @param idempotencyKey 支付幂等键，用于报名侧的唯一键兜底
+     * @throws com.campus.event.common.exception.BizException 30005/30002/30007/30008/50001/10004
+     */
+    RegistrationCreatedVO createForPaidOrder(Long userId, Long sessionId, Long ticketTypeId,
+                                             BigDecimal amount, String idempotencyKey);
+
+    /**
+     * 退票时把报名置为 REFUNDED（文档 10.4.5「报名 REFUNDED」）。
+     * 只接受 REGISTERED 条件更新，已签到或已退的报名影响 0 行。
+     *
+     * @throws com.campus.event.common.exception.BizException 50002 / 50003
+     */
+    void markRefunded(Long registrationId);
+
+    /**
+     * 当前用户在该场次是否已有有效报名（REGISTERED / CHECKED_IN）。
+     * M7 下单前用它提前拦住「免费票已报名又要买付费票」的情况，真正兜底仍是唯一索引。
+     */
+    boolean hasActiveRegistration(Long sessionId);
 }

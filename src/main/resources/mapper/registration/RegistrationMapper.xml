@@ -255,4 +255,18 @@
          ORDER BY c.id DESC
     </select>
 
+    <!--
+      退票（文档 10.4.5）。条件 status = 'REGISTERED' 保证已签到、已取消的报名不会被退，
+      cancelled_at 复用为「退票时间」，active_session 生成列随之变 NULL，唯一约束释放。
+    -->
+    <update id="refund">
+        UPDATE registration
+           SET status       = 'REFUNDED',
+               cancelled_at = NOW(),
+               version      = version + 1
+         WHERE id = #{id}
+           AND status = 'REGISTERED'
+           AND deleted = 0
+    </update>
+
 </mapper>

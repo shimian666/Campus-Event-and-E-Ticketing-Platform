@@ -45,6 +45,15 @@ public class BizException extends RuntimeException {
         return new BizException(errorCode, errorCode.getMessage(), data);
     }
 
+    /**
+     * 固定码 + 动态文案 + 附加数据。
+     * 用于「码要对、文案要按场景改写、data 还要回带上下文」的三件事同时成立的场景，
+     * 如「你有一笔待支付订单，请先完成或取消」+ 已有订单 id 与 expireTime。
+     */
+    public static BizException withData(ErrorCode errorCode, String message, Object data) {
+        return new BizException(errorCode, message, data);
+    }
+
     public ErrorCode getErrorCode() {
         return errorCode;
     }

@@ -86,4 +86,10 @@ public interface RegistrationMapper extends BaseMapper<Registration> {
 
     /** 一张票的全部核验记录，M8 落地后才会有数据。 */
     List<CheckinRecordVO> selectCheckinRecords(@Param("registrationId") Long registrationId);
+
+    /**
+     * 退票：把 REGISTERED 置为 REFUNDED（文档 10.4.5）。
+     * 只命中 REGISTERED，已签到（已消费）与已取消的报名影响 0 行。
+     */
+    int refund(@Param("id") Long id);
 }
