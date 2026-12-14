@@ -30,3 +30,11 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### 文档与临时文件 ###
+# 需求文档、方案文档只在本地传阅，不进仓库
+*.docx
+*.doc
+# Word/Excel 打开文档时生成的锁文件，形如 ~$xxx.docx
+~$*
+

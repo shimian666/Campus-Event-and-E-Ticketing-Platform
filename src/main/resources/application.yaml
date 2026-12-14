@@ -6,6 +6,12 @@ spring:
     url: "jdbc:mysql://localhost:3306/campus_event?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai"
     username: ${DB_USER:root}
     password: ${DB_PASSWORD:}
+  sql:
+    init:
+      # 启动即执行建表脚本；schema.sql 全部是 CREATE TABLE IF NOT EXISTS，可反复执行
+      mode: always
+      schema-locations: classpath:sql/schema.sql
+      encoding: UTF-8
 
 mybatis-plus:
   # 与 resources/mapper/{模块}/{Mapper}.xml 的目录约定对应

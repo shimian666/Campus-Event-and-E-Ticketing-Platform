@@ -32,6 +32,14 @@ public class Result<T> {
         return new Result<>(SUCCESS_CODE, SUCCESS_MESSAGE, data);
     }
 
+    /**
+     * 成功但带业务文案，如「登录成功」「注册成功」。
+     * 前端拦截器只判断 code，message 仅用于直接展示给用户的场景。
+     */
+    public static <T> Result<T> ok(T data, String message) {
+        return new Result<>(SUCCESS_CODE, message, data);
+    }
+
     public static <T> Result<T> fail(int code, String message) {
         return new Result<>(code, message, null);
     }
