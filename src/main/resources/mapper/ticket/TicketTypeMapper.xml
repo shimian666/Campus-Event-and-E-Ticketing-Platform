@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.campus.event.module.ticket.mapper.TicketTypeMapper">
+
+    <!--
+      场次上下文：票种的归属与容量上限都从这里读（文档 8.4.1「Service 校验场次归属与状态」）。
+      两张表都带 deleted = 0：删除的活动/场次下的票种不能再被维护。
+    -->
+    <select id="selectSessionContext" resultType="com.campus.event.module.ticket.vo.SessionContextVO">
+        SELECT s.id           AS session_id,
+               s.title        AS session_title,
+               s.capacity     AS capacity,
+               s.status       AS session_status,
+               e.id           AS event_id,
+               e.title        AS event_title,
+               e.organizer_id AS organizer_id,
+               e.status       AS event_status
+          FROM event_session s
+          JOIN event_info e ON e.id = s.event_id AND e.deleted = 0
+         WHERE s.id = #{sessionId}
+           AND s.deleted = 0
+    </select>
+
+    <!-- 容量校验：已分配票量之和（含已下架，它们的库存仍占名额） -->
+    <select id="sumTotalStock" resultType="int">
+        SELECT COALESCE(SUM(total_stock), 0)
+          FROM ticket_type
+         WHERE session_id = #{sessionId}
+           AND deleted = 0
+        <if test="excludeId != null">
+           AND id &lt;&gt; #{excludeId}
+        </if>
+    </select>
+
+    <!--
+      ① 扣减（报名 / 下单）：影响行数 0 即售罄。
+      条件写在 WHERE 里而不是先查再算，判断与扣减是同一条语句完成的。
+    -->
+    <update id="decreaseStock">
+        UPDATE ticket_type
+           SET available_stock = available_stock - 1,
+               updated_at      = NOW()
+         WHERE id = #{id}
+           AND available_stock &gt;= 1
+           AND deleted = 0
+    </update>
+
+    <!--
+      ② 回滚（取消 / 退票 / 关单）：available_stock &lt; total_stock 与
+      ck_ticket_stock_upper 双重保险，防止重复回滚把余票刷到比总库存还多。
+    -->
+    <update id="increaseStock">
+        UPDATE ticket_type
+           SET available_stock = available_stock + 1,
+               updated_at      = NOW()
+         WHERE id = #{id}
+           AND available_stock &lt; total_stock
+           AND deleted = 0
+    </update>
+
+    <!--
+      ③ 运营增减库存：total 与 available 同步加 delta。
+      两个 &gt;= 0 条件保证「减量不超过剩余」这一条在库层也成立。
+    -->
+    <update id="adjustStock">
+        UPDATE ticket_type
+           SET total_stock     = total_stock + #{delta},
+               available_stock = available_stock + #{delta},
+               updated_at      = NOW()
+         WHERE id = #{id}
+           AND deleted = 0
+           AND available_stock + #{delta} &gt;= 0
+           AND total_stock + #{delta} &gt;= 0
+    </update>
+
+    <!--
+      ④ 售罄标记：status 只给人看，因此这里按余量单向维护。
+      下架（OFFLINE）不参与，避免把运营手工下架的票重新上架。
+    -->
+    <update id="syncSoldOutStatus">
+        UPDATE ticket_type
+           SET status = CASE
+                            WHEN available_stock &lt;= 0 THEN 'SOLD_OUT'
+                            WHEN status = 'SOLD_OUT' THEN 'ON_SALE'
+                            ELSE status
+                        END,
+               updated_at = NOW()
+         WHERE id = #{id}
+           AND deleted = 0
+           AND status &lt;&gt; 'OFFLINE'
+    </update>
+
+    <update id="updateStatus">
+        UPDATE ticket_type
+           SET status     = #{status},
+               updated_at = NOW()
+         WHERE id = #{id}
+           AND deleted = 0
+    </update>
+
+</mapper>

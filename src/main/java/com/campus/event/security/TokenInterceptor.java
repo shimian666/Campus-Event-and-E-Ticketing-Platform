@@ -50,8 +50,12 @@ public class TokenInterceptor implements HandlerInterceptor {
      * 场次详情匿名可读（文档 7.3 第 27 条「匿名（公开活动）」），但同前缀下的余量查询
      * 明确要求登录，所以按后缀排除，而不是整段前缀放行——整段放行会让
      * /api/sessions/{id}/availability 在未登录时也返回数据。
+     *
+     * <p>票种两个 GET 同理（文档 8.3 第 1、2 条「匿名（公开活动）」）：列表与详情公开，
+     * /api/ticket-types/{id}/availability 要求登录，它同时是 M11 工具的数据源。
      */
     private static final String SESSION_PREFIX = "/api/sessions";
+    private static final String TICKET_PREFIX = "/api/ticket-types";
     private static final String AVAILABILITY_SUFFIX = "/availability";
 
     private final JwtService jwtService;
@@ -111,7 +115,7 @@ public class TokenInterceptor implements HandlerInterceptor {
             return false;
         }
         String path = request.getRequestURI();
-        if (path.startsWith(SESSION_PREFIX)) {
+        if (path.startsWith(SESSION_PREFIX) || path.startsWith(TICKET_PREFIX)) {
             return !path.endsWith(AVAILABILITY_SUFFIX);
         }
         return OPEN_READ_PREFIXES.stream().anyMatch(path::startsWith);
