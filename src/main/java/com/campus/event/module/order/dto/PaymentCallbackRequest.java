@@ -1,6 +1,8 @@
 package com.campus.event.module.order.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -35,6 +37,8 @@ public class PaymentCallbackRequest {
     private String idempotencyKey;
 
     @NotNull(message = "支付金额不能为空")
+    @DecimalMin(value = "0.00", message = "支付金额不能为负数")
+    @Digits(integer = 8, fraction = 2, message = "支付金额格式不正确，最多两位小数")
     @Schema(description = "支付金额，单位元，需与订单金额一致", example = "120.00")
     private BigDecimal amount;
 

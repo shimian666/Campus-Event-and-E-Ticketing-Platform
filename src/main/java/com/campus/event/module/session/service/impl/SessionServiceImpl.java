@@ -178,15 +178,17 @@ public class SessionServiceImpl implements SessionService {
             ensureNoConflict(venueId, start, end, id);
         }
 
+        // 顺序不能反：已报名数是用户视角的硬约束（文档 TC-17 要求 30002 并说明当前人数），
+        // 票量分配是可再调整的运营值。先判票量会把「有人已报名」的情况报成 40006，提示错位。
         int capacity = request.getCapacity() == null ? nullSafe(session.getCapacity()) : request.getCapacity();
+        if (capacity < booked) {
+            throw new BizException(ErrorCode.EVENT_STATUS_INVALID,
+                    "容量不能小于已报名人数（" + booked + " 人）");
+        }
         int allocated = sessionMapper.sumTicketStock(id);
         if (capacity < allocated) {
             throw new BizException(ErrorCode.STOCK_OVER_CAPACITY,
                     "该场次已分配票量 " + allocated + " 张，容量不能小于该值");
-        }
-        if (capacity < booked) {
-            throw new BizException(ErrorCode.EVENT_STATUS_INVALID,
-                    "容量不能小于已报名人数（" + booked + " 人）");
         }
         if (venue != null) {
             validateVenueCapacity(capacity, venue);

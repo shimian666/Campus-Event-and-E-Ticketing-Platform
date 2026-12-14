@@ -65,7 +65,7 @@ public class UserController {
     }
 
     @Operation(summary = "启用或禁用账号（ADMIN）",
-            description = "status=1 启用、0 禁用；禁止管理员禁用自己，返回 10001。写 USER_STATUS_CHANGE 审计。限 ADMIN。")
+            description = "status=1 启用、0 禁用；禁止管理员禁用自己，返回 20003。写 USER_STATUS_CHANGE 审计。限 ADMIN。")
     @PutMapping("/{id}/status")
     @RequireRole(UserRole.ADMIN)
     public Result<Void> updateStatus(@PathVariable Long id, @Valid @RequestBody UpdateStatusRequest request) {
