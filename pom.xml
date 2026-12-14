@@ -32,6 +32,8 @@
         <jjwt.version>0.12.6</jjwt.version>
         <zxing.version>3.5.3</zxing.version>
         <spring-ai.version>2.1.0</spring-ai.version>
+        <!-- 3.3.0 的 parent 是 spring-boot-starter-parent 4.2.0，与本项目 Boot 版本一致 -->
+        <springdoc.version>3.3.0</springdoc.version>
     </properties>
 
     <!-- Spring AI 2.x 的 BOM 对齐 Spring Boot 4；版本只在 properties 里写一次 -->
@@ -128,6 +130,15 @@
         <dependency>
             <groupId>org.springframework.ai</groupId>
             <artifactId>spring-ai-starter-model-deepseek</artifactId>
+        </dependency>
+
+        <!-- 接口文档（文档 3.9）：Springdoc 从 Controller 的 @Operation 与 DTO 的 @Schema
+             生成 /v3/api-docs，Swagger UI 挂在 /swagger-ui/index.html。
+             TokenInterceptor 已放行这两个前缀，文档页不需要登录 -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+            <version>${springdoc.version}</version>
         </dependency>
 
         <dependency>

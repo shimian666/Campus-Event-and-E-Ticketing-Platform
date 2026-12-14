@@ -9,6 +9,8 @@ import com.campus.event.module.agent.vo.AgentActionResultVO;
 import com.campus.event.module.agent.vo.AgentChatVO;
 import com.campus.event.module.agent.vo.AgentSessionHistoryVO;
 import com.campus.event.module.agent.vo.AgentToolInfoVO;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,6 +37,7 @@ import java.util.List;
  *   <li>流式接口是 P2 的降级实现：一次性算出结果后按事件推送，不做逐字输出。</li>
  * </ul>
  */
+@Tag(name = "M11 AI 智能体", description = "活动规划助手：找活动、核余票、确认后报名或取消（文档第 14 章）")
 @RestController
 @RequestMapping("/api/agent")
 public class AgentController {
@@ -51,6 +54,9 @@ public class AgentController {
     }
 
     /** 发送消息（文档 14.4.1）。 */
+    @Operation(summary = "智能体对话",
+            description = "一轮问答：模型按需调用 6 个只读/预览工具，涉及写操作时只生成 pendingAction 并请用户确认，不直接落库。"
+                    + "返回 answer、toolCalls、pendingAction 与 usage；未配置 DEEPSEEK_API_KEY 时返回 80001。只要求登录。")
     @PostMapping("/chat")
     public Result<AgentChatVO> chat(@Valid @RequestBody AgentChatRequest request) {
         return Result.ok(agentChatService.chat(request));
@@ -62,6 +68,9 @@ public class AgentController {
      * <p>事件顺序固定：answer（回答正文）→ done（完整响应体，含 toolCalls 与 pendingAction）。
      * 校验失败时发 error 事件，其中是标准 Result 结构，前端按 code 处理即可。
      */
+    @Operation(summary = "智能体流式对话",
+            description = "SSE：先发 answer 事件（回答正文），再发 done 事件（完整 AgentChatVO）；校验或模型失败发 error 事件，"
+                    + "其 data 是标准 Result 结构。降级实现，一次性算完再推送，不逐字输出。只要求登录。")
     @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter stream(@Valid @RequestBody AgentChatRequest request) {
         SseEmitter emitter = new SseEmitter(STREAM_TIMEOUT_MS);
@@ -80,6 +89,9 @@ public class AgentController {
     }
 
     /** 确认并执行待确认动作（文档 14.4.2）。 */
+    @Operation(summary = "确认并执行",
+            description = "执行 chat 阶段生成的待确认动作（报名或取消报名）。动作绑定 userId 且一次性消费，"
+                    + "越权返回 403，过期或重复确认返回 80003。只要求登录。")
     @PostMapping("/actions/{actionId}/confirm")
     public Result<AgentActionResultVO> confirm(@PathVariable String actionId) {
         AgentActionResultVO result = agentChatService.confirm(actionId);
@@ -88,6 +100,8 @@ public class AgentController {
     }
 
     /** 放弃待确认动作（文档 14.6）：不写任何业务数据。 */
+    @Operation(summary = "放弃待确认动作",
+            description = "丢弃 pendingAction，不写任何业务数据；动作不存在、已消费或不属于本人时返回 80003。只要求登录。")
     @PostMapping("/actions/{actionId}/cancel")
     public Result<Void> cancelAction(@PathVariable String actionId) {
         agentChatService.cancelAction(actionId);
@@ -95,18 +109,25 @@ public class AgentController {
     }
 
     /** 会话历史（文档 14.3 第 5 条）。 */
+    @Operation(summary = "会话历史",
+            description = "从 ai_chat_log 读取该会话最近若干轮问答，供前端恢复上下文；按时间正序返回。只要求登录。")
     @GetMapping("/sessions/{sessionId}/messages")
     public Result<AgentSessionHistoryVO> history(@PathVariable String sessionId) {
         return Result.ok(agentChatService.history(sessionId));
     }
 
     /** 工具清单与参数说明（文档 14.3 第 6 条）。 */
+    @Operation(summary = "工具清单",
+            description = "返回 6 个工具的 name、description、参数说明与是否只读，供前端展示能力边界与答辩核对。只要求登录。")
     @GetMapping("/tools")
     public Result<List<AgentToolInfoVO>> tools() {
         return Result.ok(agentChatService.tools());
     }
 
     /** 清空会话上下文（文档 14.3 第 7 条）。 */
+    @Operation(summary = "重置会话",
+            description = "清空该会话的服务端上下文（历史从 ai_chat_log 重建，因此同时按 sessionId 归档的轮次不再参与上下文），"
+                    + "返回清理的轮数。只要求登录。")
     @PostMapping("/sessions/{sessionId}/reset")
     public Result<Integer> reset(@PathVariable String sessionId) {
         return Result.ok(agentChatService.reset(sessionId), "会话上下文已清空");

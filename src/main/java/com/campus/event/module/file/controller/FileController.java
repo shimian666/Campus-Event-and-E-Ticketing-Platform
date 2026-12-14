@@ -4,6 +4,8 @@ import com.campus.event.common.result.Result;
 import com.campus.event.module.file.enums.FileBizType;
 import com.campus.event.module.file.service.FileService;
 import com.campus.event.module.file.vo.FileVO;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -19,6 +21,7 @@ import org.springframework.web.multipart.MultipartFile;
  * <p>鉴权走 TokenInterceptor 的默认规则——不在匿名白名单里，就必须登录。
  * 上传本身不区分角色：组织者传封面、参与者传头像。
  */
+@Tag(name = "通用 文件", description = "图片上传（文档 3.8）")
 @RestController
 @RequestMapping("/api/files")
 public class FileController {
@@ -34,6 +37,9 @@ public class FileController {
      *                传错值由 Spring 转换失败后归入 10001，不需要手写 if 判断。
      *                当前两类文件的校验与存储规则相同，所以不参与路径拼接（文档 3.8）。
      */
+    @Operation(summary = "上传图片",
+            description = "multipart/form-data：file 为图片（jpg/png/webp，单文件 ≤5MB、整请求 ≤10MB），"
+                    + "bizType 取值 EVENT_COVER / AVATAR。返回可访问的 URL，数据库只存 URL。只要求登录。")
     @PostMapping("/upload")
     public Result<FileVO> upload(@RequestParam("file") MultipartFile file,
                                  @RequestParam("bizType") FileBizType bizType) {

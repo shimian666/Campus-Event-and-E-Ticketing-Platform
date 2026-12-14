@@ -11,6 +11,9 @@ spring:
       # 启动即执行建表脚本；schema.sql 全部是 CREATE TABLE IF NOT EXISTS，可反复执行
       mode: always
       schema-locations: classpath:sql/schema.sql
+      # 演示数据（附录 D 第 2 项）：4 个角色账号、3 个场地、5 个活动、场次与票种。
+      # 全部 INSERT IGNORE + 固定主键，反复启动不会重复，也不覆盖演示中新增的报名与订单
+      data-locations: classpath:sql/seed.sql
       encoding: UTF-8
   servlet:
     multipart:

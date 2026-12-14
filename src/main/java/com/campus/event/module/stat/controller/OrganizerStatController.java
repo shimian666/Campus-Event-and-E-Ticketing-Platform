@@ -9,6 +9,8 @@ import com.campus.event.module.stat.vo.OrganizerOverviewVO;
 import com.campus.event.module.stat.vo.StockSummaryVO;
 import com.campus.event.module.user.enums.UserRole;
 import com.campus.event.security.RequireRole;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpHeaders;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,6 +33,7 @@ import java.util.List;
  * Service 里的 requireEventAccess 挡「组织者查别人的活动」。两层都必要——
  * 只挡角色挡不住横向越权，只挡归属挡不住参与者直接访问。
  */
+@Tag(name = "M10 工作台与统计", description = "组织者概览、单活动统计、余量与 CSV 导出（文档第 13 章）")
 @RestController
 @RequestMapping("/api/organizer")
 public class OrganizerStatController {
@@ -43,18 +46,26 @@ public class OrganizerStatController {
         this.statService = statService;
     }
 
+    @Operation(summary = "组织者工作台概览",
+            description = "按状态汇总当前组织者的活动数、报名数与待开场场次，供工作台首屏使用。限 ORGANIZER。")
     @GetMapping("/overview")
     @RequireRole(UserRole.ORGANIZER)
     public Result<OrganizerOverviewVO> overview() {
         return Result.ok(statService.organizerOverview());
     }
 
+    @Operation(summary = "单活动统计",
+            description = "报名数、到场数、到场率（保留两位小数，分母为 0 返回 \"0.00\"）、票种分布与报名趋势；"
+                    + "SQL 聚合完成。限 ORGANIZER 本人 / ADMIN。")
     @GetMapping("/events/{id}/statistics")
     @RequireRole({UserRole.ORGANIZER, UserRole.ADMIN})
     public Result<EventStatisticsVO> statistics(@PathVariable Long id) {
         return Result.ok(statService.eventStatistics(id));
     }
 
+    @Operation(summary = "票种余量与售罄率",
+            description = "按票种返回总库存、剩余、已售与售罄率；售罄率 = 已售 / 总库存，保留两位小数。"
+                    + "限 ORGANIZER 本人 / ADMIN。")
     @GetMapping("/events/{id}/stock")
     @RequireRole({UserRole.ORGANIZER, UserRole.ADMIN})
     public Result<StockSummaryVO> stock(@PathVariable Long id) {
@@ -70,6 +81,9 @@ public class OrganizerStatController {
      * <p>返回 void 而不是 Result：响应体是文件，不能再包一层 JSON 外壳。
      * 归属校验失败时还没写任何字节，异常照常走 GlobalExceptionHandler 返回 JSON。
      */
+    @Operation(summary = "导出报名名单（CSV）",
+            description = "返回 text/csv 文件流，UTF-8 + BOM，Content-Disposition 带文件名，不套统一 JSON 外壳。"
+                    + "导出前校验活动归属。限 ORGANIZER 本人 / ADMIN。")
     @GetMapping("/events/{id}/export")
     @RequireRole({UserRole.ORGANIZER, UserRole.ADMIN})
     public void export(@PathVariable Long id, HttpServletResponse response) throws IOException {

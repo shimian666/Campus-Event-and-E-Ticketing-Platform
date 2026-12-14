@@ -2,20 +2,27 @@ package com.campus.event.common.result;
 
 import com.campus.event.common.exception.ErrorCode;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Getter;
 
 /**
  * 统一响应外壳：code / message / data 三个字段，前端拦截器只判断 code。
  * code = 0 表示成功，非 0 见错误码表。
  */
+@Schema(description = "统一响应外壳：code 为 0 表示成功，非 0 见错误码表")
 @Getter
 public class Result<T> {
 
     public static final int SUCCESS_CODE = 0;
     public static final String SUCCESS_MESSAGE = "OK";
 
+    @Schema(description = "业务状态码，0 表示成功", example = "0")
     private final int code;
+
+    @Schema(description = "响应提示文案，成功时为 OK，失败时为具体错误原因", example = "OK")
     private final String message;
+
+    @Schema(description = "业务数据，失败时可能为 null")
     private final T data;
 
     private Result(int code, String message, T data) {

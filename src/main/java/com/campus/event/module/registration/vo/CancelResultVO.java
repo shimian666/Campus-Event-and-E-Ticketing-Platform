@@ -1,6 +1,7 @@
 package com.campus.event.module.registration.vo;
 
 import com.campus.event.module.registration.enums.RegistrationStatus;
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 
 /**
@@ -11,17 +12,23 @@ import lombok.Data;
  * releasedStock / releasedSeat 只有在真正发生回补时才为 true。
  */
 @Data
+@Schema(description = "取消报名结果")
 public class CancelResultVO {
 
+    @Schema(description = "报名 id", example = "1")
     private Long id;
 
+    @Schema(description = "取消后的报名状态", example = "CANCELLED")
     private RegistrationStatus status;
 
     /** 本次是否真的改变了状态 */
+    @Schema(description = "本次是否真的改变了状态，重复取消为 false", example = "false")
     private boolean changed;
 
+    @Schema(description = "是否回补了场次名额", example = "true")
     private boolean releasedStock;
 
+    @Schema(description = "是否释放了座位", example = "false")
     private boolean releasedSeat;
 
     public static CancelResultVO unchanged(Long id, RegistrationStatus status) {

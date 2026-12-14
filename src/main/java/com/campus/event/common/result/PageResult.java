@@ -2,6 +2,7 @@ package com.campus.event.common.result;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Getter;
 
 import java.util.List;
@@ -11,6 +12,7 @@ import java.util.function.Function;
  * 统一分页对象，字段与需求文档 3.3 节一致：records / total / page / size / pages。
  * 前端拦截器不做字段兜底，字段名与个数不可增删。
  */
+@Schema(description = "统一分页对象：records / total / page / size / pages")
 @Getter
 public class PageResult<T> {
 
@@ -18,10 +20,19 @@ public class PageResult<T> {
     public static final int DEFAULT_SIZE = 10;
     public static final int MAX_SIZE = 100;
 
+    @Schema(description = "当前页数据列表")
     private final List<T> records;
+
+    @Schema(description = "符合条件的总记录数", example = "42")
     private final long total;
+
+    @Schema(description = "当前页码，从 1 开始", example = "1")
     private final int page;
+
+    @Schema(description = "每页条数，上限 100", example = "10")
     private final int size;
+
+    @Schema(description = "总页数，由 total 与 size 算出", example = "5")
     private final int pages;
 
     private PageResult(List<T> records, long total, int page, int size, int pages) {

@@ -1,0 +1,2409 @@
+{
+  "info": {
+    "name": "校园大型活动报名与电子票务平台",
+    "description": "由 /v3/api-docs 生成，覆盖附录 A 的 79 条接口。先调 M1 登录接口，把返回的 token 写入集合变量 token。",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "token",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "M2 场地",
+      "item": [
+        {
+          "name": "场地详情",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/venues/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "venues",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "按 id 查询场地档案；已逻辑删除或不存在返回 10003。只要求登录。"
+          }
+        },
+        {
+          "name": "修改场地（ADMIN）",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/venues/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "venues",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "修改名称、楼栋与容量；改名后与既有场地重名返回 10006。限 ADMIN。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"name\": \"大学生活动中心报告厅\",\r\n  \"building\": \"大学生活动中心\",\r\n  \"capacity\": 200\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "逻辑删除场地（ADMIN）",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/venues/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "venues",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "deleted 置 1；已被场次引用的场地不允许删除，返回资源冲突。限 ADMIN。"
+          }
+        },
+        {
+          "name": "场地分页列表",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/venues?query=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "venues"
+              ],
+              "query": [
+                {
+                  "key": "query",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "按名称、楼栋分页查询场地档案，返回额定容量；只要求登录，供组织者建场次时选场地。"
+          }
+        },
+        {
+          "name": "新增场地（ADMIN）",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/venues",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "venues"
+              ]
+            },
+            "description": "场地名唯一；成功返回新场地 id。限 ADMIN。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"name\": \"大学生活动中心报告厅\",\r\n  \"building\": \"大学生活动中心\",\r\n  \"capacity\": 200\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "指定时段是否可用",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/venues/:id/availability?startTime=2026-12-20 19:00:00&endTime=2026-12-20 19:00:00",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "venues",
+                ":id",
+                "availability"
+              ],
+              "query": [
+                {
+                  "key": "startTime",
+                  "value": "2026-12-20 19:00:00"
+                },
+                {
+                  "key": "endTime",
+                  "value": "2026-12-20 19:00:00"
+                }
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "预检场地在 [startTime, endTime) 是否与既有场次冲突，返回 available 与冲突场次摘要。只作预检，最终判定仍在 M4 创建场次的事务里做一次。限 ORGANIZER / ADMIN。"
+          }
+        }
+      ]
+    },
+    {
+      "name": "M1 用户",
+      "item": [
+        {
+          "name": "启用或禁用账号（ADMIN）",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/:id/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                ":id",
+                "status"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "status=1 启用、0 禁用；禁止管理员禁用自己，返回 10001。写 USER_STATUS_CHANGE 审计。限 ADMIN。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"status\": 1\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "修改本人资料",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "me"
+              ]
+            },
+            "description": "只能改 realName、studentNo、phone、email；用户名、角色、状态不接受前端传入。只要求登录。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"realName\": \"string\",\r\n  \"phone\": \"13800000000\",\r\n  \"email\": \"student@campus.edu.cn\"\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "修改本人密码",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/me/password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "me",
+                "password"
+              ]
+            },
+            "description": "先校验旧密码，不一致返回 20001；新密码 BCrypt 摘要后落库。只要求登录。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"oldPassword\": \"string\",\r\n  \"newPassword\": \"string\"\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "用户分页列表（ADMIN）",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/users?query=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users"
+              ],
+              "query": [
+                {
+                  "key": "query",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "按角色、状态、关键字分页查询；手机号与身份证类字段脱敏后返回。限 ADMIN。"
+          }
+        },
+        {
+          "name": "核验员列表",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/checkers",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "checkers"
+              ]
+            },
+            "description": "返回状态正常的 CHECKER 账号，供组织者指派现场核验人员。限 ORGANIZER / ADMIN。"
+          }
+        }
+      ]
+    },
+    {
+      "name": "M5 票种与库存",
+      "item": [
+        {
+          "name": "票种详情",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/ticket-types/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "ticket-types",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "按 id 查询票种；不存在返回 40001，草稿活动对非归属者返回 30002。匿名可读。"
+          }
+        },
+        {
+          "name": "修改票种",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/ticket-types/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "ticket-types",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "改名称、价格、开售/停售时间与可退标记；已售出的库存不能通过本接口回退，走库存调整。限 ORGANIZER 本人 / ADMIN。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"name\": \"学生早鸟票\",\r\n  \"price\": 99.0,\r\n  \"saleStart\": \"2026-12-01 00:00:00\",\r\n  \"saleEnd\": \"2026-12-20 18:00:00\",\r\n  \"refundable\": 1\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "调整库存（留审计）",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/ticket-types/:id/stock",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "ticket-types",
+                ":id",
+                "stock"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "按增量调整 total_stock 与 available_stock，调整后不得低于已售出数量；写 TICKET_STOCK_ADJUST 审计。限 ORGANIZER 本人 / ADMIN。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"delta\": 10,\r\n  \"reason\": \"临时追加 10 张站票\"\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "票种列表",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/sessions/:sessionId/ticket-types",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "sessions",
+                ":sessionId",
+                "ticket-types"
+              ],
+              "variable": [
+                {
+                  "key": "sessionId",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "按场次查询票种，含价格、总库存、剩余库存与在售状态。匿名可读。"
+          }
+        },
+        {
+          "name": "创建票种",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/sessions/:sessionId/ticket-types",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "sessions",
+                ":sessionId",
+                "ticket-types"
+              ],
+              "variable": [
+                {
+                  "key": "sessionId",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "票种挂在场次上；免费票 price 必须为 0，付费票 price 大于 0；total_stock 不得超过场次剩余名额。限 ORGANIZER 本人 / ADMIN。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"name\": \"学生票\",\r\n  \"type\": \"PAID\",\r\n  \"price\": 120.0,\r\n  \"totalStock\": 100,\r\n  \"saleStart\": \"2026-12-01 00:00:00\",\r\n  \"saleEnd\": \"2026-12-20 18:00:00\",\r\n  \"refundable\": 1\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "上架 / 下架",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/ticket-types/:id/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "ticket-types",
+                ":id",
+                "status"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "ON_SALE 与 OFFLINE 之间切换，取值为 {status: \"ON_SALE\"|\"OFFLINE\"}；售罄由库存归零自动置 SOLD_OUT。限 ORGANIZER 本人 / ADMIN。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"status\": \"OFFLINE\"\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "实时余量与可售判断",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/ticket-types/:id/availability",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "ticket-types",
+                ":id",
+                "availability"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "返回 availableStock、是否在售、是否在开售时间窗内与 canBuy 结论；只要求登录，不限角色。"
+          }
+        }
+      ]
+    },
+    {
+      "name": "M4 场次",
+      "item": [
+        {
+          "name": "场次详情",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/sessions/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "sessions",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "按 id 查询场次，含场地、时间窗与票种余量汇总。匿名可读。"
+          }
+        },
+        {
+          "name": "修改场次",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/sessions/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "sessions",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "时间或场地变更会重跑冲突检测；缩小容量不得小于已报名数（ck_session_booked 兜底）。clearVenue=true 表示清空场地。限 ORGANIZER 本人 / ADMIN。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"title\": \"第一场（改期）\",\r\n  \"venueId\": 1,\r\n  \"clearVenue\": false,\r\n  \"startTime\": \"2026-12-20 19:00:00\",\r\n  \"endTime\": \"2026-12-20 21:00:00\",\r\n  \"capacity\": 200,\r\n  \"status\": \"OPEN\"\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "删除场次",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/sessions/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "sessions",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "逻辑删除；已有有效报名或订单的场次不允许删除。限 ORGANIZER 本人 / ADMIN。"
+          }
+        },
+        {
+          "name": "场次列表",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/events/:eventId/sessions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "events",
+                ":eventId",
+                "sessions"
+              ],
+              "variable": [
+                {
+                  "key": "eventId",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "按活动查询场次，含容量、已报名数与状态；未发布活动对非归属者返回 30002。匿名可读。"
+          }
+        },
+        {
+          "name": "创建场次",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/events/:eventId/sessions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "events",
+                ":eventId",
+                "sessions"
+              ],
+              "variable": [
+                {
+                  "key": "eventId",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "校验活动归属与场地时间冲突（idx_session_venue_time），冲突返回 30006；capacity 与票种库存的总额在 M5 校验。限 ORGANIZER 本人 / ADMIN。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"title\": \"第一场\",\r\n  \"venueId\": 1,\r\n  \"startTime\": \"2026-12-20 19:00:00\",\r\n  \"endTime\": \"2026-12-20 21:00:00\",\r\n  \"capacity\": 100,\r\n  \"status\": \"OPEN\"\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "开放 / 关闭场次",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/sessions/:id/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "sessions",
+                ":id",
+                "status"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "OPEN 与 CLOSED 之间切换，取值为 {status: \"OPEN\"|\"CLOSED\"}。关闭只影响新报名，已报名用户仍可签到入场；场次结束后置 FINISHED。限 ORGANIZER 本人 / ADMIN。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"status\": \"CLOSED\"\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "场次实时余量",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/sessions/:id/availability",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "sessions",
+                ":id",
+                "availability"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "按票种返回 availableStock 与可售判断，是详情页轮询与智能体 checkTicketAvailability 的数据源。只要求登录，不限角色。"
+          }
+        }
+      ]
+    },
+    {
+      "name": "M3 活动",
+      "item": [
+        {
+          "name": "活动详情（公开）",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/events/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "events",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "返回主表、组织者摘要、场次与票种实时余量；带令牌且本人有有效报名时附 myRegistration。未发布活动对非归属者返回 30002。匿名可读。"
+          }
+        },
+        {
+          "name": "编辑活动",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/events/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "events",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "按当前状态计算允许修改的字段集合；草稿可改全部，已发布只允许时间与文案类字段。请求体包含不允许的字段且值发生变化时返回 30002 并指明字段名，不静默忽略。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"title\": \"校园人工智能讲座（改期）\",\r\n  \"category\": \"LECTURE\",\r\n  \"coverUrl\": \"/uploads/cover/ai-lecture.jpg\",\r\n  \"tags\": \"科技,讲座\",\r\n  \"summary\": \"邀请业界专家分享大模型在校园场景的落地实践\",\r\n  \"description\": \"面向全校学生的专题讲座，含现场答疑与实操演示。\",\r\n  \"notice\": \"请提前 15 分钟入场，凭学生证签到。\",\r\n  \"venueName\": \"图书馆报告厅\",\r\n  \"startTime\": \"2026-12-20 19:00:00\",\r\n  \"endTime\": \"2026-12-20 21:00:00\"\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "删除草稿活动",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/events/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "events",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "仅 DRAFT 可删除，逻辑删除（deleted=1）；已发布活动请走取消。已有场次或票种时拒绝删除。"
+          }
+        },
+        {
+          "name": "活动分页列表（公开）",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/events?query=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "events"
+              ],
+              "query": [
+                {
+                  "key": "query",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "按分类、状态、关键字与时间范围分页查询；列表不返回 description/notice 长文本，并聚合场次数、最低票价与剩余总量。匿名可读。"
+          }
+        },
+        {
+          "name": "创建活动（草稿）",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/events",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "events"
+              ]
+            },
+            "description": "只落 event_info 主记录，状态固定 DRAFT；organizerId 取自 JWT，不接受前端传入。场次与票种在 M4、M5 单独创建。限 ORGANIZER / ADMIN。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"title\": \"校园人工智能讲座\",\r\n  \"category\": \"LECTURE\",\r\n  \"coverUrl\": \"/uploads/cover/ai-lecture.jpg\",\r\n  \"tags\": \"科技,讲座\",\r\n  \"summary\": \"邀请业界专家分享大模型在校园场景的落地实践\",\r\n  \"description\": \"面向全校学生的专题讲座，含现场答疑与实操演示。\",\r\n  \"notice\": \"请提前 15 分钟入场，凭学生证签到。\",\r\n  \"venueName\": \"图书馆报告厅\",\r\n  \"startTime\": \"2026-12-20 19:00:00\",\r\n  \"endTime\": \"2026-12-20 21:00:00\"\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "发布活动",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/events/:id/publish",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "events",
+                ":id",
+                "publish"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "DRAFT → PUBLISHED。要求至少一个场次和一个票种，否则拒绝；发布后票种随场次对外可见，并写入 EVENT_PUBLISH 审计。"
+          }
+        },
+        {
+          "name": "结束活动",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/events/:id/finish",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "events",
+                ":id",
+                "finish"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "PUBLISHED → FINISHED。结束后不再接受新报名，已有报名仍可核验入场（场次时间窗内）。"
+          }
+        },
+        {
+          "name": "取消活动（级联）",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/events/:id/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "events",
+                ":id",
+                "cancel"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "PUBLISHED → CANCELLED，级联关闭场次，并给已报名用户写 EVENT_CHANGED 通知；写 EVENT_CANCEL 审计。已结束或已取消的活动再次取消返回状态错误。"
+          }
+        },
+        {
+          "name": "活动标题联想",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/events/suggest?keyword=string",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "events",
+                "suggest"
+              ],
+              "query": [
+                {
+                  "key": "keyword",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "按标题前缀返回候选，供搜索框下拉提示；keyword 为空时返回最近发布的活动标题。匿名可读。"
+          }
+        }
+      ]
+    },
+    {
+      "name": "M6 报名与电子票",
+      "item": [
+        {
+          "name": "提交报名（幂等）",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/registrations",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "registrations"
+              ]
+            },
+            "description": "必须带 Idempotency-Key（缺失或超长返回 10001）。一次事务内：校验活动/场次/票种状态、原子扣减 ticket_type.available_stock 与 event_session.booked、写 registration、写 REGISTER_SUCCESS 通知。同一用户同一场次重复报名由 uk_reg_user_active_session 挡下（50001）。付费票必须先走 M7 下单。限 PARTICIPANT / ORGANIZER。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"sessionId\": 1,\r\n  \"ticketTypeId\": 1,\r\n  \"realName\": \"张三\",\r\n  \"studentNo\": \"20230001\"\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "取消报名",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/registrations/:id/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "registrations",
+                ":id",
+                "cancel"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "事务内：报名置 CANCELLED、回补票种库存与场次 booked、写 EVENT_CHANGED 通知。已签到、场次已开始或付费票未退款时不可取消（50003）。只要求登录，归属在 Service 校验。"
+          }
+        },
+        {
+          "name": "报名详情",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/registrations/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "registrations",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "返回报名、电子票、场次票种与签到记录；本人、活动组织者与 ADMIN 可读，其余 403。只要求登录。"
+          }
+        },
+        {
+          "name": "电子票信息",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/registrations/:id/ticket",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "registrations",
+                ":id",
+                "ticket"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "返回票码、场次时间、座位/票种与入场须知，供票夹详情页渲染。只要求登录，归属在 Service 校验。"
+          }
+        },
+        {
+          "name": "二维码 PNG",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/registrations/:id/qrcode",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "registrations",
+                ":id",
+                "qrcode"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "返回 image/png 二进制流（300×300，内容为 ticketCode），不套统一 JSON 外壳；Cache-Control: no-store，票一取消二维码立即失效。异常时仍返回统一 JSON。只要求登录。"
+          }
+        },
+        {
+          "name": "该票核验记录",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/registrations/:id/checkin-record",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "registrations",
+                ":id",
+                "checkin-record"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "返回这张电子票的 check_in_record 列表（成功、重复、无效等），供票夹详情展示入场时间。只要求登录。"
+          }
+        },
+        {
+          "name": "我的票夹",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/registrations/my?query=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "registrations",
+                "my"
+              ],
+              "query": [
+                {
+                  "key": "query",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "按状态（REGISTERED / CHECKED_IN / CANCELLED / REFUNDED）分页查询本人报名，服务端计算 canCancel 与 canCheckIn 后下发，前端不要自行按状态推导。只要求登录。"
+          }
+        },
+        {
+          "name": "活动报名名单",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/events/:eventId/registrations?query=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "events",
+                ":eventId",
+                "registrations"
+              ],
+              "query": [
+                {
+                  "key": "query",
+                  "value": "1"
+                }
+              ],
+              "variable": [
+                {
+                  "key": "eventId",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "按场次、状态、关键字分页查询某活动的报名名单，含签到时间。限活动组织者本人 / ADMIN。"
+          }
+        }
+      ]
+    },
+    {
+      "name": "M7 支付回调",
+      "item": [
+        {
+          "name": "支付回调（幂等）",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/payments/callback",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "payments",
+                "callback"
+              ]
+            },
+            "description": "模拟网关内网调用，匿名路径，不读 CurrentUser；靠订单号 + idempotencyKey 定位。重复投递返回 code=0 且 duplicated=true，而不是报错——回调报错会引发网关无限重试。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"orderNo\": \"OD20261220000001\",\r\n  \"paymentNo\": \"PAY20261220000001\",\r\n  \"idempotencyKey\": \"3f2b1c4d-0000-0000-0000-000000000000\",\r\n  \"amount\": 120.0,\r\n  \"success\": true,\r\n  \"channel\": \"MOCK\",\r\n  \"sign\": \"9f8e7d6c5b4a39281706f5e4d3c2b1a0\"\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "M7 订单与支付",
+      "item": [
+        {
+          "name": "付费票下单",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders"
+              ]
+            },
+            "description": "扣票种库存并生成 PENDING 订单，order_item 记录价格快照；Idempotency-Key 请求头可空，真正防重靠 uk_order_user_active_session。返回 expireTime，默认 15 分钟未支付自动关单。限 PARTICIPANT / ORGANIZER。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"sessionId\": 1,\r\n  \"ticketTypeId\": 1\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "退款",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/:id/refund",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                ":id",
+                "refund"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "要求票种可退、开场前 2 小时以上、未签到；成功后订单置 REFUNDED、报名置 REFUNDED 并回补库存，写退款流水、TICKET_REFUND 审计与 REFUND 通知。请求体可空，金额以订单金额为准。只要求登录。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"reason\": \"临时有事无法参加\"\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "模拟支付",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/:id/pay",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                ":id",
+                "pay"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "校验金额与订单归属后把 PENDING 置 PAID，生成报名并回填 registrationId，写支付流水与订单审计；订单已支付时返回首次结果。只要求登录，归属在 Service 校验。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"amount\": 120.0,\r\n  \"channel\": \"MOCK\"\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "取消订单",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/:id/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                ":id",
+                "cancel"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "仅 PENDING 可取消，回补票种库存与场次 booked 后置 CANCELLED；已支付订单请走退款。只要求登录。"
+          }
+        },
+        {
+          "name": "订单详情",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/:id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                ":id"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "返回订单、明细快照、支付流水与回填的报名信息；非本人且非 ADMIN 返回 403。只要求登录。"
+          }
+        },
+        {
+          "name": "支付流水列表",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/:id/payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                ":id",
+                "payments"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "返回该订单的全部支付流水（含失败与退款），按时间倒序，供对账与排障。只要求登录。"
+          }
+        },
+        {
+          "name": "我的订单",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/orders/my?query=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "orders",
+                "my"
+              ],
+              "query": [
+                {
+                  "key": "query",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "按状态分页查询当前用户的订单，按创建时间倒序。只要求登录。"
+          }
+        }
+      ]
+    },
+    {
+      "name": "M9 站内通知",
+      "item": [
+        {
+          "name": "标记单条已读",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/notices/:id/read",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "notices",
+                ":id",
+                "read"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "条件 UPDATE 里带 user_id，非本人通知返回 10003；广播通知标记已读按个人记录处理。"
+          }
+        },
+        {
+          "name": "全部已读",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/notices/read-all",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "notices",
+                "read-all"
+              ]
+            },
+            "description": "把当前用户所有未读通知置为已读，返回实际更新条数；已是全部已读时返回 0，不报错。"
+          }
+        },
+        {
+          "name": "我的通知",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/notices?query=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "notices"
+              ],
+              "query": [
+                {
+                  "key": "query",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "点对点通知与广播（user_id 为 NULL）混排，按时间倒序分页；接收人由 JWT 决定。只要求登录。"
+          }
+        },
+        {
+          "name": "未读数量",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/notices/unread-count",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "notices",
+                "unread-count"
+              ]
+            },
+            "description": "返回角标数字，包含点对点通知与广播；只统计 read_flag=0。只要求登录。"
+          }
+        }
+      ]
+    },
+    {
+      "name": "通用 文件",
+      "item": [
+        {
+          "name": "上传图片",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/files/upload?bizType=EVENT_COVER",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "files",
+                "upload"
+              ],
+              "query": [
+                {
+                  "key": "bizType",
+                  "value": "EVENT_COVER"
+                }
+              ]
+            },
+            "description": "multipart/form-data：file 为图片（jpg/png/webp，单文件 ≤5MB、整请求 ≤10MB），bizType 取值 EVENT_COVER / AVATAR。返回可访问的 URL，数据库只存 URL。只要求登录。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"file\": \"string\"\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "M8 现场核验",
+      "item": [
+        {
+          "name": "扫码核验",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/checkin/scan",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "checkin",
+                "scan"
+              ]
+            },
+            "description": "按 ticketCode 找报名并写 check_in_record。失败也返回 HTTP 200，用 code 与 data.result 双重表达：SUCCESS / DUPLICATE 重复 / INVALID 无效码 / EXPIRED 不在入场时间窗 / WRONG_SESSION 场次不符。入场窗由 checkin.early-minutes、checkin.late-minutes 配置。限 CHECKER / ORGANIZER / ADMIN。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"ticketCode\": \"TC20261220000001\",\r\n  \"sessionId\": 1,\r\n  \"deviceInfo\": \"iPad-Safari\"\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "手动补签",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/checkin/manual",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "checkin",
+                "manual"
+              ]
+            },
+            "description": "票码无法扫描时按报名 id 补签，写 CHECKER_MANUAL 审计；必须满足与扫码相同的场次时间窗与「一张票只核验一次」约束。限 ORGANIZER 本人 / ADMIN。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"registrationId\": 1,\r\n  \"reason\": \"票码破损无法扫描\"\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "到场统计",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/checkin/statistics?eventId=1&sessionId=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "checkin",
+                "statistics"
+              ],
+              "query": [
+                {
+                  "key": "eventId",
+                  "value": "1"
+                },
+                {
+                  "key": "sessionId",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "按活动（可选场次）返回报名数、到场数、到场率与分场次、分票种明细，SQL 聚合完成。限 CHECKER / ORGANIZER / ADMIN。"
+          }
+        },
+        {
+          "name": "核验记录查询",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/checkin/records?query=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "checkin",
+                "records"
+              ],
+              "query": [
+                {
+                  "key": "query",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "按活动、场次、结果与时间范围分页查询核验流水，按时间倒序。限 CHECKER / ORGANIZER / ADMIN。"
+          }
+        },
+        {
+          "name": "导出签到名单（CSV）",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/checkin/export?eventId=1&sessionId=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "checkin",
+                "export"
+              ],
+              "query": [
+                {
+                  "key": "eventId",
+                  "value": "1"
+                },
+                {
+                  "key": "sessionId",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "返回 text/csv 文件流，UTF-8 + BOM，Content-Disposition 带文件名；不套统一 JSON 外壳。导出前校验活动归属。限 ORGANIZER 本人 / ADMIN。"
+          }
+        }
+      ]
+    },
+    {
+      "name": "M1 认证",
+      "item": [
+        {
+          "name": "注册参与者账号",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "register"
+              ]
+            },
+            "description": "账号与学号唯一；角色固定 PARTICIPANT，不接受前端指定。注册成功不签发令牌，前端跳转登录页。匿名接口。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"username\": \"participant01\",\r\n  \"password\": \"string\",\r\n  \"realName\": \"string\",\r\n  \"studentNo\": \"2023010101\",\r\n  \"phone\": \"13800000000\",\r\n  \"email\": \"student@campus.edu.cn\"\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "登出并记录审计",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "logout"
+              ]
+            },
+            "description": "令牌无状态，服务端不维护会话；本接口只写 USER_LOGIN 类审计，前端负责清除本地令牌。"
+          }
+        },
+        {
+          "name": "登录并签发 JWT",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "BCrypt 校验密码，成功后签发 24 小时有效的令牌；账号禁用返回 20004，密码错误返回 20005。匿名接口。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"username\": \"string\",\r\n  \"password\": \"string\"\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "当前登录用户信息",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "me"
+              ]
+            },
+            "description": "从 JWT 取 userId 后回查用户表，返回脱敏后的资料；令牌过期返回 20002，前端据此跳登录页。"
+          }
+        }
+      ]
+    },
+    {
+      "name": "M11 AI 智能体",
+      "item": [
+        {
+          "name": "重置会话",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/agent/sessions/:sessionId/reset",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "agent",
+                "sessions",
+                ":sessionId",
+                "reset"
+              ],
+              "variable": [
+                {
+                  "key": "sessionId",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "清空该会话的服务端上下文（历史从 ai_chat_log 重建，因此同时按 sessionId 归档的轮次不再参与上下文），返回清理的轮数。只要求登录。"
+          }
+        },
+        {
+          "name": "智能体对话",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/agent/chat",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "agent",
+                "chat"
+              ]
+            },
+            "description": "一轮问答：模型按需调用 6 个只读/预览工具，涉及写操作时只生成 pendingAction 并请用户确认，不直接落库。返回 answer、toolCalls、pendingAction 与 usage；未配置 DEEPSEEK_API_KEY 时返回 80001。只要求登录。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"sessionId\": \"sess-20261220-0001\",\r\n  \"message\": \"这场还有票吗\",\r\n  \"context\": {}\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "智能体流式对话",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/agent/chat/stream",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "agent",
+                "chat",
+                "stream"
+              ]
+            },
+            "description": "SSE：先发 answer 事件（回答正文），再发 done 事件（完整 AgentChatVO）；校验或模型失败发 error 事件，其 data 是标准 Result 结构。降级实现，一次性算完再推送，不逐字输出。只要求登录。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"sessionId\": \"sess-20261220-0001\",\r\n  \"message\": \"这场还有票吗\",\r\n  \"context\": {}\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "确认并执行",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/agent/actions/:actionId/confirm",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "agent",
+                "actions",
+                ":actionId",
+                "confirm"
+              ],
+              "variable": [
+                {
+                  "key": "actionId",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "执行 chat 阶段生成的待确认动作（报名或取消报名）。动作绑定 userId 且一次性消费，越权返回 403，过期或重复确认返回 80003。只要求登录。"
+          }
+        },
+        {
+          "name": "放弃待确认动作",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/agent/actions/:actionId/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "agent",
+                "actions",
+                ":actionId",
+                "cancel"
+              ],
+              "variable": [
+                {
+                  "key": "actionId",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "丢弃 pendingAction，不写任何业务数据；动作不存在、已消费或不属于本人时返回 80003。只要求登录。"
+          }
+        },
+        {
+          "name": "工具清单",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/agent/tools",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "agent",
+                "tools"
+              ]
+            },
+            "description": "返回 6 个工具的 name、description、参数说明与是否只读，供前端展示能力边界与答辩核对。只要求登录。"
+          }
+        },
+        {
+          "name": "会话历史",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/agent/sessions/:sessionId/messages",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "agent",
+                "sessions",
+                ":sessionId",
+                "messages"
+              ],
+              "variable": [
+                {
+                  "key": "sessionId",
+                  "value": "string"
+                }
+              ]
+            },
+            "description": "从 ai_chat_log 读取该会话最近若干轮问答，供前端恢复上下文；按时间正序返回。只要求登录。"
+          }
+        }
+      ]
+    },
+    {
+      "name": "M9 通知广播",
+      "item": [
+        {
+          "name": "发布广播（ADMIN）",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/notices/broadcast",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "notices",
+                "broadcast"
+              ]
+            },
+            "description": "只写一行 user_id 为 NULL 的通知，不按用户展开，所有用户的未读数与列表都能读到；返回新通知 id。限 ADMIN。",
+            "body": {
+              "mode": "raw",
+              "raw": "{\r\n  \"title\": \"系统维护通知\",\r\n  \"content\": \"string\",\r\n  \"eventId\": 1\r\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "M10 工作台与统计",
+      "item": [
+        {
+          "name": "组织者工作台概览",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/organizer/overview",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "organizer",
+                "overview"
+              ]
+            },
+            "description": "按状态汇总当前组织者的活动数、报名数与待开场场次，供工作台首屏使用。限 ORGANIZER。"
+          }
+        },
+        {
+          "name": "票种余量与售罄率",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/organizer/events/:id/stock",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "organizer",
+                "events",
+                ":id",
+                "stock"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "按票种返回总库存、剩余、已售与售罄率；售罄率 = 已售 / 总库存，保留两位小数。限 ORGANIZER 本人 / ADMIN。"
+          }
+        },
+        {
+          "name": "单活动统计",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/organizer/events/:id/statistics",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "organizer",
+                "events",
+                ":id",
+                "statistics"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "报名数、到场数、到场率（保留两位小数，分母为 0 返回 \"0.00\"）、票种分布与报名趋势；SQL 聚合完成。限 ORGANIZER 本人 / ADMIN。"
+          }
+        },
+        {
+          "name": "导出报名名单（CSV）",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/organizer/events/:id/export",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "organizer",
+                "events",
+                ":id",
+                "export"
+              ],
+              "variable": [
+                {
+                  "key": "id",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "返回 text/csv 文件流，UTF-8 + BOM，Content-Disposition 带文件名，不套统一 JSON 外壳。导出前校验活动归属。限 ORGANIZER 本人 / ADMIN。"
+          }
+        }
+      ]
+    },
+    {
+      "name": "M3 我的活动",
+      "item": [
+        {
+          "name": "我发布的活动",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/organizer/events?query=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "organizer",
+                "events"
+              ],
+              "query": [
+                {
+                  "key": "query",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "按状态、关键字分页查询当前组织者发布的活动；归属来自 JWT，不接受 organizerId 参数。按状态分组的计数走 M10 的 GET /api/organizer/overview。限 ORGANIZER。"
+          }
+        }
+      ]
+    },
+    {
+      "name": "M10 平台运营",
+      "item": [
+        {
+          "name": "平台概览（ADMIN）",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/overview",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "overview"
+              ]
+            },
+            "description": "返回用户数、活动数、报名数与支付总额四项平台级聚合，供运营首屏使用。限 ADMIN。"
+          }
+        },
+        {
+          "name": "审计日志查询（ADMIN）",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/audit-logs?query=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "audit-logs"
+              ],
+              "query": [
+                {
+                  "key": "query",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "按动作、操作人、目标与时间范围分页查询 audit_log，按时间倒序。限 ADMIN。"
+          }
+        }
+      ]
+    }
+  ]
+}

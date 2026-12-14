@@ -14,6 +14,8 @@ import com.campus.event.module.checkin.vo.CheckinStatisticsVO;
 import com.campus.event.module.checkin.vo.ManualCheckinVO;
 import com.campus.event.module.user.enums.UserRole;
 import com.campus.event.security.RequireRole;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpHeaders;
@@ -44,6 +46,7 @@ import java.util.List;
  *   <li>导出返回文件流，不套统一 JSON 外壳；归属校验失败时还没写任何字节，异常照常返回 JSON。</li>
  * </ul>
  */
+@Tag(name = "M8 现场核验", description = "扫码核验、核验记录、到场统计、导出与手动补签（文档第 11 章）")
 @RestController
 @RequestMapping("/api/checkin")
 public class CheckinController {
@@ -56,18 +59,27 @@ public class CheckinController {
         this.checkinService = checkinService;
     }
 
+    @Operation(summary = "扫码核验",
+            description = "按 ticketCode 找报名并写 check_in_record。失败也返回 HTTP 200，用 code 与 data.result 双重表达："
+                    + "SUCCESS / DUPLICATE 重复 / INVALID 无效码 / EXPIRED 不在入场时间窗 / WRONG_SESSION 场次不符。"
+                    + "入场窗由 checkin.early-minutes、checkin.late-minutes 配置。限 CHECKER / ORGANIZER / ADMIN。")
     @PostMapping("/scan")
     @RequireRole({UserRole.CHECKER, UserRole.ORGANIZER, UserRole.ADMIN})
     public Result<CheckinScanVO> scan(@Valid @RequestBody CheckinScanRequest request) {
         return Result.ok(checkinService.scan(request), "核验成功，请入场");
     }
 
+    @Operation(summary = "核验记录查询",
+            description = "按活动、场次、结果与时间范围分页查询核验流水，按时间倒序。限 CHECKER / ORGANIZER / ADMIN。")
     @GetMapping("/records")
     @RequireRole({UserRole.CHECKER, UserRole.ORGANIZER, UserRole.ADMIN})
     public Result<PageResult<CheckinRecordItemVO>> records(@ModelAttribute CheckinRecordQuery query) {
         return Result.ok(checkinService.records(query));
     }
 
+    @Operation(summary = "到场统计",
+            description = "按活动（可选场次）返回报名数、到场数、到场率与分场次、分票种明细，SQL 聚合完成。"
+                    + "限 CHECKER / ORGANIZER / ADMIN。")
     @GetMapping("/statistics")
     @RequireRole({UserRole.CHECKER, UserRole.ORGANIZER, UserRole.ADMIN})
     public Result<CheckinStatisticsVO> statistics(@RequestParam Long eventId,
@@ -81,6 +93,9 @@ public class CheckinController {
      * <p>照 M10 导出的三条硬要求：UTF-8 + BOM（否则 Excel 中文乱码）、
      * Content-Disposition attachment 带文件名、导出前校验归属。
      */
+    @Operation(summary = "导出签到名单（CSV）",
+            description = "返回 text/csv 文件流，UTF-8 + BOM，Content-Disposition 带文件名；不套统一 JSON 外壳。"
+                    + "导出前校验活动归属。限 ORGANIZER 本人 / ADMIN。")
     @GetMapping("/export")
     @RequireRole({UserRole.ORGANIZER, UserRole.ADMIN})
     public void export(@RequestParam Long eventId,
@@ -114,6 +129,9 @@ public class CheckinController {
         response.getWriter().flush();
     }
 
+    @Operation(summary = "手动补签",
+            description = "票码无法扫描时按报名 id 补签，写 CHECKER_MANUAL 审计；必须满足与扫码相同的场次时间窗与"
+                    + "「一张票只核验一次」约束。限 ORGANIZER 本人 / ADMIN。")
     @PostMapping("/manual")
     @RequireRole({UserRole.ORGANIZER, UserRole.ADMIN})
     public Result<ManualCheckinVO> manual(@Valid @RequestBody ManualCheckinRequest request) {
