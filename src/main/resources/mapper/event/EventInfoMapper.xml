@@ -1,0 +1,262 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.campus.event.module.event.mapper.EventInfoMapper">
+
+    <!--
+      活动列表：三个聚合列用相关子查询，一页 10 条就是 30 次索引点查，比回 Java 里拼三次
+      IN 查询更简单，也不会出现「列表 10 条、票种只查到 8 条」的错位。
+      ORDER BY 只接受 EventSortField 的白名单列名（如 e.start_time），不含用户输入。
+    -->
+    <select id="selectEventPage" resultType="com.campus.event.module.event.vo.EventListItemVO">
+        SELECT e.id,
+               e.title,
+               e.cover_url,
+               e.category,
+               e.tags,
+               e.summary,
+               e.venue_name,
+               e.start_time,
+               e.end_time,
+               e.status,
+               (SELECT COUNT(1) FROM event_session s
+                 WHERE s.event_id = e.id AND s.deleted = 0) AS session_count,
+               (SELECT COALESCE(MIN(t.price), 0) FROM ticket_type t
+                 WHERE t.event_id = e.id AND t.deleted = 0 AND t.status &lt;&gt; 'OFFLINE') AS min_price,
+               (SELECT COALESCE(SUM(t.available_stock), 0) FROM ticket_type t
+                 WHERE t.event_id = e.id AND t.deleted = 0 AND t.status &lt;&gt; 'OFFLINE') AS total_available
+          FROM event_info e
+        <where>
+            e.deleted = 0
+            <if test="status != null">
+                AND e.status = #{status}
+            </if>
+            <if test="organizerId != null">
+                AND e.organizer_id = #{organizerId}
+            </if>
+            <if test="q.category != null">
+                AND e.category = #{q.category}
+            </if>
+            <if test="q.keyword != null">
+                AND e.title LIKE CONCAT('%', #{q.keyword}, '%')
+            </if>
+            <if test="q.startDate != null">
+                AND e.start_time &gt;= #{q.startDate}
+            </if>
+            <if test="q.endDate != null">
+                AND e.start_time &lt; DATE_ADD(#{q.endDate}, INTERVAL 1 DAY)
+            </if>
+        </where>
+         ORDER BY ${orderBy}
+    </select>
+
+    <select id="selectOrganizer" resultType="com.campus.event.module.event.vo.OrganizerBriefVO">
+        SELECT id, real_name, role
+          FROM sys_user
+         WHERE id = #{userId}
+           AND deleted = 0
+    </select>
+
+    <select id="selectSessions" resultType="com.campus.event.module.event.vo.EventSessionVO">
+        SELECT id, title, venue_name, start_time, end_time, capacity, booked, status
+          FROM event_session
+         WHERE event_id = #{eventId}
+           AND deleted = 0
+        <if test="onlyOpen">
+           AND status = 'OPEN'
+        </if>
+         ORDER BY start_time
+    </select>
+
+    <!-- 普通用户只看在售票种；组织者与管理员能看下架票，便于排查「为什么详情页没有这张票」 -->
+    <select id="selectTicketTypes" resultType="com.campus.event.module.event.vo.EventTicketTypeVO">
+        SELECT session_id, id, name, type, price, available_stock, sale_start, sale_end, refundable, status
+          FROM ticket_type
+         WHERE event_id = #{eventId}
+           AND deleted = 0
+        <if test="onlyOpen">
+           AND status &lt;&gt; 'OFFLINE'
+        </if>
+         ORDER BY session_id, price, id
+    </select>
+
+    <select id="selectMyRegistration" resultType="com.campus.event.module.event.vo.MyRegistrationVO">
+        SELECT id, session_id, status
+          FROM registration
+         WHERE user_id = #{userId}
+           AND event_id = #{eventId}
+           AND deleted = 0
+           AND status IN ('REGISTERED', 'CHECKED_IN')
+         ORDER BY id DESC
+         LIMIT 1
+    </select>
+
+    <!-- 前缀匹配才走 idx_event_title；前后都加 % 会退化成全表扫描（文档 6.4.7） -->
+    <select id="selectSuggest" resultType="com.campus.event.module.event.vo.EventSuggestVO">
+        SELECT id, title
+          FROM event_info
+         WHERE deleted = 0
+           AND status = 'PUBLISHED'
+           AND title LIKE CONCAT(#{keyword}, '%')
+         ORDER BY start_time
+         LIMIT #{limit}
+    </select>
+
+    <select id="countSessions" resultType="long">
+        SELECT COUNT(1)
+          FROM event_session
+         WHERE event_id = #{eventId}
+           AND deleted = 0
+    </select>
+
+    <select id="selectSessionWithoutTickets" resultType="string">
+        SELECT s.title
+          FROM event_session s
+         WHERE s.event_id = #{eventId}
+           AND s.deleted = 0
+           AND NOT EXISTS (SELECT 1
+                             FROM ticket_type t
+                            WHERE t.session_id = s.id
+                              AND t.deleted = 0
+                              AND t.status &lt;&gt; 'OFFLINE')
+         ORDER BY s.start_time
+         LIMIT 1
+    </select>
+
+    <select id="countSessionsOutOfRange" resultType="int">
+        SELECT COUNT(1)
+          FROM event_session
+         WHERE event_id = #{eventId}
+           AND deleted = 0
+           AND (start_time &lt; #{startTime} OR end_time &gt; #{endTime} OR end_time &lt;= start_time)
+    </select>
+
+    <!-- 发布用条件更新：状态与归属同时作为 WHERE 条件，影响 0 行即视为并发改动 -->
+    <update id="updatePublish">
+        UPDATE event_info
+           SET status = 'PUBLISHED', updated_at = NOW()
+         WHERE id = #{eventId}
+           AND organizer_id = #{organizerId}
+           AND status = 'DRAFT'
+           AND deleted = 0
+    </update>
+
+    <update id="updateCancel">
+        UPDATE event_info
+           SET status = 'CANCELLED', updated_at = NOW()
+         WHERE id = #{eventId}
+           AND status = 'PUBLISHED'
+           AND deleted = 0
+    </update>
+
+    <update id="updateFinish">
+        UPDATE event_info
+           SET status = 'FINISHED', updated_at = NOW()
+         WHERE id = #{eventId}
+           AND status = 'PUBLISHED'
+           AND deleted = 0
+    </update>
+
+    <update id="closeSessions">
+        UPDATE event_session
+           SET status = 'CLOSED'
+         WHERE event_id = #{eventId}
+           AND deleted = 0
+    </update>
+
+    <update id="finishSessions">
+        UPDATE event_session
+           SET status = 'FINISHED'
+         WHERE event_id = #{eventId}
+           AND deleted = 0
+    </update>
+
+    <update id="deleteDraft">
+        UPDATE event_info
+           SET deleted = 1, updated_at = NOW()
+         WHERE id = #{eventId}
+           AND status = 'DRAFT'
+           AND deleted = 0
+    </update>
+
+    <select id="countRegistrations" resultType="long">
+        SELECT COUNT(1)
+          FROM registration
+         WHERE event_id = #{eventId}
+           AND deleted = 0
+    </select>
+
+    <!--
+      取消级联。执行顺序由 Service 保证：
+        1) 活动状态条件更新  2) 通知快照  3) 库存/名额回滚  4) 报名取消  5) 关闭场次  6) 订单退款
+      通知必须赶在报名状态被改写之前插入，否则「曾经取消过的人」也会收到一条新的取消通知。
+    -->
+    <insert id="insertCancelNotices">
+        INSERT INTO notice (user_id, event_id, type, title, content)
+        SELECT DISTINCT r.user_id,
+                        r.event_id,
+                        'EVENT_CHANGED',
+                        CONCAT('活动已取消：', #{title}),
+                        '你报名的活动已被取消，已支付的票款将按原支付渠道退回。'
+          FROM registration r
+         WHERE r.event_id = #{eventId}
+           AND r.deleted = 0
+           AND r.status IN ('REGISTERED', 'CHECKED_IN')
+    </insert>
+
+    <!-- 只回滚未签到的报名；已签到视为已消费，不回滚名额（文档 6.4.6） -->
+    <update id="restoreTicketStock">
+        UPDATE ticket_type t
+          JOIN (SELECT ticket_id, COUNT(1) AS cnt
+                  FROM registration
+                 WHERE event_id = #{eventId}
+                   AND deleted = 0
+                   AND status = 'REGISTERED'
+                 GROUP BY ticket_id) r ON r.ticket_id = t.id
+           SET t.available_stock = t.available_stock + r.cnt,
+               t.status = CASE WHEN t.status = 'SOLD_OUT' THEN 'ON_SALE' ELSE t.status END
+    </update>
+
+    <update id="restoreSessionBooked">
+        UPDATE event_session s
+          JOIN (SELECT session_id, COUNT(1) AS cnt
+                  FROM registration
+                 WHERE event_id = #{eventId}
+                   AND deleted = 0
+                   AND status = 'REGISTERED'
+                 GROUP BY session_id) r ON r.session_id = s.id
+           SET s.booked = GREATEST(s.booked - r.cnt, 0)
+    </update>
+
+    <update id="cancelRegistrations">
+        UPDATE registration
+           SET status = 'CANCELLED', cancelled_at = NOW()
+         WHERE event_id = #{eventId}
+           AND deleted = 0
+           AND status IN ('REGISTERED', 'CHECKED_IN')
+    </update>
+
+    <update id="refundPaidOrders">
+        UPDATE ticket_order
+           SET status = 'REFUNDED'
+         WHERE event_id = #{eventId}
+           AND deleted = 0
+           AND status = 'PAID'
+    </update>
+
+    <update id="refundPaymentRecords">
+        UPDATE payment_record p
+          JOIN ticket_order o ON o.id = p.order_id
+           SET p.status = 'REFUNDED'
+         WHERE o.event_id = #{eventId}
+           AND p.status = 'SUCCESS'
+    </update>
+
+    <update id="cancelPendingOrders">
+        UPDATE ticket_order
+           SET status = 'CANCELLED'
+         WHERE event_id = #{eventId}
+           AND deleted = 0
+           AND status = 'PENDING'
+    </update>
+
+</mapper>
