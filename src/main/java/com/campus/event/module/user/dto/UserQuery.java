@@ -24,4 +24,7 @@ public class UserQuery {
     private int page = 1;
 
     private int size = 10;
+
+    /** 排序，格式「字段名,asc|desc」；白名单见 UserSortField，缺省 id,desc */
+    private String sort;
 }

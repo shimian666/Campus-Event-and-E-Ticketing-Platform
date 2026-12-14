@@ -4,9 +4,10 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.toolkit.StringUtils;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.campus.event.common.exception.BizException;
 import com.campus.event.common.exception.ErrorCode;
+import com.campus.event.common.query.SortSpec;
+import com.campus.event.common.query.SortWhitelist;
 import com.campus.event.common.result.PageResult;
 import com.campus.event.common.util.Masker;
 import com.campus.event.module.audit.enums.AuditAction;
@@ -16,6 +17,7 @@ import com.campus.event.module.user.dto.UpdateProfileRequest;
 import com.campus.event.module.user.dto.UserQuery;
 import com.campus.event.module.user.entity.SysUser;
 import com.campus.event.module.user.enums.UserRole;
+import com.campus.event.module.user.enums.UserSortField;
 import com.campus.event.module.user.mapper.SysUserMapper;
 import com.campus.event.module.user.service.UserService;
 import com.campus.event.module.user.vo.CheckerVO;
@@ -34,6 +36,9 @@ import java.util.List;
 public class UserServiceImpl implements UserService {
 
     private static final int KEYWORD_MAX_LENGTH = 50;
+
+    /** 与改动前的行为一致：不传 sort 按 id 倒序，新注册的用户排在最前 */
+    private static final SortSpec DEFAULT_SORT = new SortSpec("id", false);
 
     private final SysUserMapper sysUserMapper;
     private final PasswordEncoder passwordEncoder;
@@ -87,20 +92,23 @@ public class UserServiceImpl implements UserService {
 
     @Override
     public PageResult<UserVO> page(UserQuery query) {
+        SortSpec sort = SortWhitelist.parse(query.getSort(), UserSortField.class, DEFAULT_SORT);
+
         LambdaQueryWrapper<SysUser> wrapper = Wrappers.<SysUser>lambdaQuery()
                 .eq(query.getRole() != null, SysUser::getRole, query.getRole())
-                .eq(query.getStatus() != null, SysUser::getStatus, query.getStatus())
-                .orderByDesc(SysUser::getId);
+                .eq(query.getStatus() != null, SysUser::getStatus, query.getStatus());
 
         String keyword = query.getKeyword() == null ? null : query.getKeyword().trim();
         if (StringUtils.isNotBlank(keyword)) {
             String safe = keyword.length() > KEYWORD_MAX_LENGTH ? keyword.substring(0, KEYWORD_MAX_LENGTH) : keyword;
             wrapper.and(w -> w.like(SysUser::getUsername, safe).or().like(SysUser::getRealName, safe));
         }
+        // 列名来自白名单枚举，不含用户输入；lambda 链上没有 String 列名的 orderBy 重载，只能走 last
+        wrapper.last("ORDER BY " + sort.orderBy());
 
-        IPage<SysUser> page = sysUserMapper.selectPage(new Page<>(query.getPage(), query.getSize()), wrapper);
-        List<UserVO> records = page.getRecords().stream().map(UserVO::of).toList();
-        return PageResult.of(records, page.getTotal(), query.getPage(), query.getSize());
+        IPage<SysUser> page = sysUserMapper.selectPage(
+                PageResult.toPage(query.getPage(), query.getSize()), wrapper);
+        return PageResult.of(page, UserVO::of);
     }
 
     @Override
