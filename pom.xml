@@ -30,6 +30,7 @@
         <java.version>21</java.version>
         <mybatis-plus.version>3.5.19</mybatis-plus.version>
         <jjwt.version>0.12.6</jjwt.version>
+        <zxing.version>3.5.3</zxing.version>
     </properties>
     <dependencies>
         <dependency>
@@ -94,6 +95,19 @@
             <version>${jjwt.version}</version>
             <scope>runtime</scope>
         </dependency>
+        <!-- 电子票二维码（文档 9.4.5）：core 负责编码矩阵，javase 的 MatrixToImageWriter 负责转 PNG。
+             只为 ticket_code → 300×300 PNG 这一个用途引入，不引 javase 之外的扩展包 -->
+        <dependency>
+            <groupId>com.google.zxing</groupId>
+            <artifactId>core</artifactId>
+            <version>${zxing.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.google.zxing</groupId>
+            <artifactId>javase</artifactId>
+            <version>${zxing.version}</version>
+        </dependency>
+
         <dependency>
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>

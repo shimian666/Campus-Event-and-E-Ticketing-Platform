@@ -1,0 +1,258 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.campus.event.module.registration.mapper.RegistrationMapper">
+
+    <!--
+      报名事务的场次快照（文档 9.5 第 6、7 步）。
+      场次与活动都带 deleted = 0：已删除的活动不能继续报名。
+      这里不查票种，票种的可售校验交给 M5 的 requireBookable，避免两处判断打架。
+    -->
+    <select id="selectBookingContext" resultType="com.campus.event.module.registration.vo.BookingContextVO">
+        SELECT s.id           AS session_id,
+               s.title        AS session_title,
+               s.start_time   AS start_time,
+               s.end_time     AS end_time,
+               s.capacity     AS capacity,
+               s.booked       AS booked,
+               s.status       AS session_status,
+               s.venue_name   AS venue_name,
+               e.id           AS event_id,
+               e.title        AS event_title,
+               e.status       AS event_status,
+               e.organizer_id AS organizer_id,
+               e.notice       AS event_notice
+          FROM event_session s
+          JOIN event_info e ON e.id = s.event_id AND e.deleted = 0
+         WHERE s.id = #{sessionId}
+           AND s.deleted = 0
+    </select>
+
+    <!--
+      占名额：条件写在 WHERE 里，判断与写入是同一条语句（文档 9.5 第 11 步）。
+      booked < capacity 与 status = 'OPEN' 两个条件任一不成立都影响 0 行，
+      调用方据此区分「名额已满」与「场次被并发关闭」——两者对用户是同一句提示。
+    -->
+    <update id="bookSeat">
+        UPDATE event_session
+           SET booked     = booked + 1,
+               version    = version + 1,
+               updated_at = NOW()
+         WHERE id = #{sessionId}
+           AND booked &lt; capacity
+           AND status = 'OPEN'
+           AND deleted = 0
+    </update>
+
+    <!-- 回补名额：booked > 0 防止重复回补把计数减成负数 -->
+    <update id="releaseSeat">
+        UPDATE event_session
+           SET booked     = booked - 1,
+               version    = version + 1,
+               updated_at = NOW()
+         WHERE id = #{sessionId}
+           AND booked &gt; 0
+           AND deleted = 0
+    </update>
+
+    <select id="selectByIdempotencyKey" resultType="com.campus.event.module.registration.entity.Registration">
+        SELECT *
+          FROM registration
+         WHERE idempotency_key = #{key}
+           AND deleted = 0
+         LIMIT 1
+    </select>
+
+    <select id="selectActiveByUserAndSession" resultType="com.campus.event.module.registration.entity.Registration">
+        SELECT *
+          FROM registration
+         WHERE user_id = #{userId}
+           AND session_id = #{sessionId}
+           AND status IN ('REGISTERED', 'CHECKED_IN')
+           AND deleted = 0
+         LIMIT 1
+    </select>
+
+    <!-- 当日报名条数：只作 registration_no 的序号种子，走 idx_reg_user 之外的 created_at 扫描可接受 -->
+    <select id="countByDay" resultType="long">
+        SELECT COUNT(1)
+          FROM registration
+         WHERE created_at &gt;= #{day}
+           AND created_at &lt; DATE_ADD(#{day}, INTERVAL 1 DAY)
+    </select>
+
+    <!--
+      报名详情：权限判定需要 user_id 与 organizer_id，因此一并取出。
+      ticket_type 用 LEFT JOIN：票种被逻辑删除后，历史报名仍要能看到票种名称。
+    -->
+    <select id="selectDetail" resultType="com.campus.event.module.registration.vo.RegistrationDetailVO">
+        SELECT r.id,
+               r.registration_no,
+               r.ticket_code,
+               r.user_id,
+               r.event_id,
+               e.title        AS event_title,
+               e.cover_url    AS cover_url,
+               e.organizer_id AS organizer_id,
+               e.notice       AS event_notice,
+               r.session_id,
+               s.title        AS session_title,
+               s.venue_name   AS venue_name,
+               s.start_time   AS start_time,
+               s.end_time     AS end_time,
+               s.status       AS session_status,
+               r.ticket_id    AS ticket_id,
+               t.name         AS ticket_type_name,
+               t.type         AS ticket_type,
+               t.refundable   AS refundable,
+               r.amount,
+               r.status,
+               r.check_in_time,
+               r.cancelled_at,
+               r.created_at
+          FROM registration r
+          JOIN event_info e ON e.id = r.event_id
+          JOIN event_session s ON s.id = r.session_id
+          LEFT JOIN ticket_type t ON t.id = r.ticket_id
+         WHERE r.id = #{id}
+           AND r.deleted = 0
+    </select>
+
+    <select id="selectUserIdentity" resultType="com.campus.event.module.registration.vo.UserIdentityVO">
+        SELECT real_name, student_no
+          FROM sys_user
+         WHERE id = #{userId}
+           AND deleted = 0
+    </select>
+
+    <!--
+      我的票夹（文档 9.4.3）。
+      scope 用场次开始时间切分：upcoming 是「还没开始」，past 是「已开始或已结束」，
+      all 不过滤；排序方向随之切换——未开始的按最近将开始排，历史记录按最新报名排。
+    -->
+    <select id="selectMyPage" resultType="com.campus.event.module.registration.vo.MyRegistrationItemVO">
+        SELECT r.id,
+               r.registration_no,
+               r.event_id,
+               e.title      AS event_title,
+               e.cover_url  AS cover_url,
+               r.session_id,
+               s.title      AS session_title,
+               s.venue_name AS venue_name,
+               s.start_time AS start_time,
+               s.end_time   AS end_time,
+               t.name       AS ticket_type_name,
+               r.amount,
+               r.status,
+               r.check_in_time,
+               r.created_at
+          FROM registration r
+          JOIN event_info e ON e.id = r.event_id
+          JOIN event_session s ON s.id = r.session_id
+          LEFT JOIN ticket_type t ON t.id = r.ticket_id
+         WHERE r.user_id = #{userId}
+           AND r.deleted = 0
+        <if test="status != null">
+           AND r.status = #{status}
+        </if>
+        <if test="scope == 'UPCOMING'">
+           AND s.start_time &gt; NOW()
+        </if>
+        <if test="scope == 'PAST'">
+           AND s.start_time &lt;= NOW()
+        </if>
+        <choose>
+            <when test="scope == 'UPCOMING'">
+                ORDER BY s.start_time ASC, r.id ASC
+            </when>
+            <when test="scope == 'PAST'">
+                ORDER BY s.start_time DESC, r.id DESC
+            </when>
+            <otherwise>
+                ORDER BY r.created_at DESC, r.id DESC
+            </otherwise>
+        </choose>
+    </select>
+
+    <!--
+      活动报名名单（文档 9.4.7）。
+      手机号与学号由 Service 脱敏后覆盖，SQL 只负责取原值；
+      keyword 同时匹配报名单号、票码与姓名，姓名需要 JOIN sys_user。
+    -->
+    <select id="selectEventPage" resultType="com.campus.event.module.registration.vo.EventRegistrationItemVO">
+        SELECT r.id,
+               r.registration_no,
+               r.ticket_code,
+               r.user_id,
+               u.real_name      AS real_name,
+               u.student_no     AS student_no,
+               u.phone          AS phone,
+               t.name           AS ticket_type_name,
+               r.status,
+               r.check_in_time,
+               r.created_at
+          FROM registration r
+          LEFT JOIN sys_user u ON u.id = r.user_id
+          LEFT JOIN ticket_type t ON t.id = r.ticket_id
+         WHERE r.event_id = #{eventId}
+           AND r.deleted = 0
+        <if test="sessionId != null">
+           AND r.session_id = #{sessionId}
+        </if>
+        <if test="status != null">
+           AND r.status = #{status}
+        </if>
+        <if test="keyword != null">
+           AND (r.registration_no LIKE CONCAT('%', #{keyword}, '%')
+                OR r.ticket_code LIKE CONCAT('%', #{keyword}, '%')
+                OR u.real_name LIKE CONCAT('%', #{keyword}, '%'))
+        </if>
+         ORDER BY r.created_at DESC, r.id DESC
+    </select>
+
+    <!--
+      条件取消（文档 9.4.6）。status = 'REGISTERED' 保证已签到与已取消的记录不受影响，
+      user_id 保证「本人」口径；影响 0 行即状态已变或不属于本人。
+      active_session 生成列会随之变 NULL，唯一约束释放，用户可重新报名。
+    -->
+    <update id="cancel">
+        UPDATE registration
+           SET status       = 'CANCELLED',
+               cancelled_at = NOW(),
+               version      = version + 1
+         WHERE id = #{id}
+           AND user_id = #{userId}
+           AND status = 'REGISTERED'
+           AND deleted = 0
+    </update>
+
+    <select id="selectOrganizerId" resultType="long">
+        SELECT organizer_id
+          FROM event_info
+         WHERE id = #{eventId}
+           AND deleted = 0
+    </select>
+
+    <select id="selectOrderIdByRegistration" resultType="long">
+        SELECT id
+          FROM ticket_order
+         WHERE registration_id = #{registrationId}
+           AND deleted = 0
+         ORDER BY id DESC
+         LIMIT 1
+    </select>
+
+    <select id="selectCheckinRecords" resultType="com.campus.event.module.registration.vo.CheckinRecordVO">
+        SELECT c.id,
+               c.ticket_code,
+               c.result,
+               c.message,
+               c.device_info,
+               c.created_at,
+               u.real_name AS checker_name
+          FROM check_in_record c
+          LEFT JOIN sys_user u ON u.id = c.checker_id
+         WHERE c.registration_id = #{registrationId}
+         ORDER BY c.id DESC
+    </select>
+
+</mapper>
