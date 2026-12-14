@@ -20,6 +20,9 @@ public enum ErrorCode {
     RESOURCE_NOT_FOUND(10003, "数据不存在或已删除", 404),
     DUPLICATE_REQUEST(10004, "重复提交，请勿多次点击"),
     TOO_MANY_REQUESTS(10005, "操作过于频繁，请稍后再试"),
+    // 文档 5.4.2 把「场地名称已存在」写成 10003，但 3.6 总表里 10003 是 RESOURCE_NOT_FOUND，
+    // 两者冲突。按 3.6 为准新增专用码，语义与 20006 USERNAME_EXISTS 一致。
+    VENUE_NAME_EXISTS(10006, "场地名称已存在"),
 
     // ---------- 2xxxx 认证与用户 ----------
     // 401：令牌缺失/失效/账号禁用，前端据此清空登录态并跳登录页

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.campus.event.module.venue.mapper.VenueMapper">
+
+    <!--
+      文档 5.4.3 / 5.4.4 要求 M2 自己完成的两条 event_session 查询。
+      「未结束」口径统一为：deleted = 0 AND status <> 'FINISHED' AND end_time > NOW()。
+      时间重叠判定用半开区间 [start, end)：start_time < #{endTime} AND end_time > #{startTime}，
+      与 M4 的冲突检测 SQL（文档 7.4.2）逐字一致，且能命中 idx_session_venue_time。
+    -->
+
+    <select id="countUnfinishedSessions" resultType="long">
+        SELECT COUNT(1)
+          FROM event_session
+         WHERE venue_id = #{venueId}
+           AND deleted = 0
+           AND status &lt;&gt; 'FINISHED'
+           AND end_time &gt; NOW()
+    </select>
+
+    <select id="maxBookedInUnfinishedSessions" resultType="int">
+        SELECT COALESCE(MAX(booked), 0)
+          FROM event_session
+         WHERE venue_id = #{venueId}
+           AND deleted = 0
+           AND status &lt;&gt; 'FINISHED'
+           AND end_time &gt; NOW()
+    </select>
+
+    <select id="selectConflicts" resultType="com.campus.event.module.venue.vo.VenueConflictVO">
+        SELECT s.id                AS session_id,
+               e.title             AS event_title,
+               s.title             AS title,
+               s.start_time        AS start_time,
+               s.end_time          AS end_time
+          FROM event_session s
+          JOIN event_info e ON e.id = s.event_id AND e.deleted = 0
+         WHERE s.venue_id = #{venueId}
+           AND s.deleted = 0
+           AND s.status &lt;&gt; 'FINISHED'
+           AND s.start_time &lt; #{endTime}
+           AND s.end_time &gt; #{startTime}
+         ORDER BY s.start_time
+    </select>
+
+</mapper>

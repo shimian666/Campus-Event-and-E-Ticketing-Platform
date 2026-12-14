@@ -38,8 +38,13 @@ public class TokenInterceptor implements HandlerInterceptor {
     /** 完全匿名：注册、登录。 */
     private static final List<String> ANONYMOUS_PATHS = List.of("/api/auth/register", "/api/auth/login");
 
-    /** 匿名可读，但带令牌要能认出身份：活动与场地。 */
-    private static final List<String> OPEN_READ_PREFIXES = List.of("/api/events", "/api/venues");
+    /**
+     * 匿名可读：只有活动列表与详情（文档 6.2）。
+     *
+     * <p>场地不在其中：文档 5.3 明确列表与详情都要求登录，可用性预检还限 ORGANIZER / ADMIN。
+     * 若把 /api/venues 放进来，预检接口会因为「公开读直接放行」而跳过 @RequireRole。
+     */
+    private static final List<String> OPEN_READ_PREFIXES = List.of("/api/events");
 
     private final JwtService jwtService;
 
