@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.campus.event.module.notice.mapper.ReminderScanMapper">
+
+    <!--
+        开场提醒扫描（文档 12.5 / 附录 D：每天 09:00 扫 24 小时内开场的报名）。
+
+        去重维度说明（这是本 SQL 最容易写错的地方）：
+        notice 表只有 event_id，没有 session_id，所以「是否提醒过」只能按
+        (user_id, event_id, type) 判断。但一个活动可能有多个场次，
+        如果只判断「存在任意一条 EVENT_REMINDER 就不再发」，第二场就永远收不到提醒。
+
+        因此加一个时间条件：只把「本场次进入提醒窗口之后发出的」提醒算作已提醒——
+        TIMESTAMPDIFF(HOUR, n.created_at, s.start_time) <= 提前小时数
+        等价于 n.created_at >= s.start_time - 24h。
+
+        效果：
+          · 同一天重复跑任务（手动补跑、重启触发）不会重复发——已发的那条落在窗口内；
+          · 同一活动第 2 场在第 1 场之后 1 天开场时，第 1 场的提醒时间早于第 2 场的窗口起点，
+            判定为「本场次还没提醒过」，第 2 场照常收到提醒。
+
+        用 TIMESTAMPDIFF 而不是 DATE_SUB(... INTERVAL ...)：后者 H2 的 MySQL 模式不支持，
+        而这条 SQL 要在 H2 单测里真跑一遍才算验证过。
+    -->
+    <select id="selectPendingReminders" resultType="com.campus.event.module.notice.dto.ReminderTargetRow">
+        SELECT r.id AS registration_id,
+               r.user_id,
+               r.event_id,
+               e.title AS event_title,
+               s.title AS session_title,
+               s.start_time
+        FROM registration r
+                 INNER JOIN event_session s ON s.id = r.session_id AND s.deleted = 0
+                 INNER JOIN event_info e ON e.id = r.event_id AND e.deleted = 0
+        WHERE r.deleted = 0
+          AND r.status = 'REGISTERED'
+          AND e.status = 'PUBLISHED'
+          AND s.status IN ('OPEN', 'CLOSED')
+          AND s.start_time &gt; #{now}
+          AND s.start_time &lt;= #{until}
+          AND NOT EXISTS (SELECT 1
+                          FROM notice n
+                          WHERE n.user_id = r.user_id
+                            AND n.event_id = r.event_id
+                            AND n.type = 'EVENT_REMINDER'
+                            AND TIMESTAMPDIFF(HOUR, n.created_at, s.start_time) &lt;= #{windowHours})
+        ORDER BY s.start_time ASC, r.id ASC
+        LIMIT #{limit}
+    </select>
+
+</mapper>

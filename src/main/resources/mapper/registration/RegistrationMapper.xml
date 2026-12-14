@@ -1,0 +1,340 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.campus.event.module.registration.mapper.RegistrationMapper">
+
+    <!-- 列名显式列出，不用 SELECT *：跨表查询最容易出现的 bug 是
+         「两个表都有 id / name」，显式别名能让列冲突立刻暴露 -->
+    <sql id="Base_Columns">
+        r.id, r.registration_no, r.ticket_code, r.user_id, r.event_id, r.session_id, r.ticket_id,
+        r.amount, r.status, r.check_in_time, r.cancelled_at, r.created_at,
+        e.title AS event_title, e.cover_url, e.notice AS event_notice, e.organizer_id,
+        s.title AS session_title, s.venue_name, s.start_time, s.end_time,
+        t.name AS ticket_type_name, t.type AS ticket_type, t.refundable
+    </sql>
+
+    <!-- 三张表都必须带 deleted = 0：文档 2.4 要求所有查询过滤逻辑删除，
+         漏一个就会出现「活动已删但票夹里还有」的脏数据 -->
+    <sql id="Base_From">
+        FROM registration r
+        JOIN event_info e ON e.id = r.event_id AND e.deleted = 0
+        JOIN event_session s ON s.id = r.session_id AND s.deleted = 0
+        JOIN ticket_type t ON t.id = r.ticket_id AND t.deleted = 0
+    </sql>
+
+    <!-- 票夹过滤条件：列表与计数共用，改一处两边同步，杜绝 total 与 records 对不上 -->
+    <sql id="My_Filter">
+        WHERE r.user_id = #{userId}
+          AND r.deleted = 0
+        <if test="status != null and status != ''">
+            AND r.status = #{status}
+        </if>
+        <!--
+          scope 的口径（前端传 upcoming 是默认值）：
+            upcoming = 未开场（start_time > now）
+            past     = 已开场（start_time <= now，含进行中与已结束）
+            all      = 不筛
+          刻意用 start_time 而不是 end_time 切分：两张互补的集合必须不重不漏，
+          任何一条报名在任意时刻只能落在其中一边。
+        -->
+        <choose>
+            <when test="scope != null and scope == 'upcoming'">
+                AND s.start_time &gt; #{now}
+            </when>
+            <when test="scope != null and scope == 'past'">
+                AND s.start_time &lt;= #{now}
+            </when>
+        </choose>
+    </sql>
+
+    <select id="selectMyPage" resultType="com.campus.event.module.registration.dto.RegistrationRow">
+        SELECT
+        <include refid="Base_Columns"/>
+        <include refid="Base_From"/>
+        <include refid="My_Filter"/>
+        <!-- 未开场的按开场时间升序（最近要去的排最前），已开场的倒序（最近去过的排最前） -->
+        <choose>
+            <when test="scope != null and scope == 'upcoming'">
+                ORDER BY s.start_time ASC, r.id ASC
+            </when>
+            <otherwise>
+                ORDER BY s.start_time DESC, r.id DESC
+            </otherwise>
+        </choose>
+        LIMIT #{size} OFFSET #{offset}
+    </select>
+
+    <select id="countMy" resultType="long">
+        SELECT COUNT(1)
+        <include refid="Base_From"/>
+        <include refid="My_Filter"/>
+    </select>
+
+    <!-- 详情/票面共用：多带组织者与持票人信息。
+         sys_user 是只读投影（票面要把姓名脱敏成「张*」），不做任何写操作 -->
+    <select id="selectDetailById" resultType="com.campus.event.module.registration.dto.RegistrationRow">
+        SELECT
+        <include refid="Base_Columns"/>,
+        u.real_name,
+        u.student_no
+        <include refid="Base_From"/>
+        LEFT JOIN sys_user u ON u.id = r.user_id AND u.deleted = 0
+        WHERE r.id = #{id}
+          AND r.deleted = 0
+    </select>
+
+    <!-- 当日单号计数（文档 9.4.6）：registration_no 形如 R20261213000208，
+         LIKE 'R20261213%' 走 uk_reg_no 前缀，不需要额外索引。
+         deleted 不参与过滤：单号一旦用过就是历史事实，删掉的记录也不能让号被重发 -->
+    <select id="countByDayPrefix" resultType="long">
+        SELECT COUNT(1)
+        FROM registration
+        WHERE registration_no LIKE CONCAT(#{prefix}, '%')
+    </select>
+
+    <!-- ===================== 提交报名前置（文档 9.5） ===================== -->
+
+    <!-- 幂等预检：直接映射成实体，Service 命中后不再走后续任何一步。
+         只按 idempotency_key 查，不附加 status/deleted 条件：同一个键永远只该对应一条记录，
+         状态是后来变的，不能因为「已取消」就让同一个键重新生效 -->
+    <select id="selectByIdempotencyKey" resultType="com.campus.event.module.registration.entity.Registration">
+        SELECT *
+        FROM registration
+        WHERE idempotency_key = #{key}
+        LIMIT 1
+    </select>
+
+    <!-- 前置查重：只认「有效报名」（REGISTERED / CHECKED_IN），与 active_session 生成列同口径。
+         已取消/已退票的记录不算重复，用户可以在同一场次重新报名（文档 9.6） -->
+    <select id="selectActiveRegistrationId" resultType="java.lang.Long">
+        SELECT r.id
+        FROM registration r
+        WHERE r.user_id = #{userId}
+          AND r.session_id = #{sessionId}
+          AND r.status IN ('REGISTERED', 'CHECKED_IN')
+          AND r.deleted = 0
+        LIMIT 1
+    </select>
+
+    <!-- 提交报名的一次性取数：场次 INNER JOIN 活动（活动被删则场次无意义），
+         票种 LEFT JOIN（票种 id 错时要能区分 30005 与 40001）。
+         注意 t 的 JOIN 条件只有 id，不带 session_id —— 票种挂错场次是 40005 的判定依据，
+         放进 JOIN 条件会让「挂错场次」变成「票种不存在」，提示语就骗人了 -->
+    <select id="selectSaleRow" resultType="com.campus.event.module.registration.dto.RegistrationSaleRow">
+        SELECT s.id           AS session_id,
+               s.title        AS session_title,
+               s.start_time,
+               s.end_time,
+               s.status       AS session_status,
+               s.capacity,
+               s.booked,
+               e.id           AS event_id,
+               e.title        AS event_title,
+               e.status       AS event_status,
+               e.organizer_id,
+               t.id           AS ticket_id,
+               t.session_id   AS ticket_session_id,
+               t.name         AS ticket_type_name,
+               t.type         AS ticket_type,
+               t.price,
+               t.status       AS ticket_status,
+               t.sale_start,
+               t.sale_end,
+               t.available_stock,
+               t.refundable
+        FROM event_session s
+                 JOIN event_info e ON e.id = s.event_id AND e.deleted = 0
+                 LEFT JOIN ticket_type t ON t.id = #{ticketTypeId} AND t.deleted = 0
+        WHERE s.id = #{sessionId}
+          AND s.deleted = 0
+    </select>
+
+    <select id="selectHolder" resultType="com.campus.event.module.registration.dto.TicketHolderRow">
+        SELECT id AS user_id, real_name, student_no
+        FROM sys_user
+        WHERE id = #{userId}
+          AND deleted = 0
+    </select>
+
+    <!-- ===================== 库存与名额（原子语句） =====================
+         与 OrderMapper 的四条同源，M5 进库后一起收敛成对 TicketService/SessionService 的调用。
+         四个语句的共同点：把「判断」和「改值」压在同一条 UPDATE 里。
+         先 SELECT 判断再 UPDATE 的写法，在「两个用户抢最后一张票」时两个人都会判断成功。
+         影响行数 0 就是业务结论（售罄 / 名额满 / 回补越界），不是异常。 -->
+    <update id="decreaseStock">
+        UPDATE ticket_type
+        SET available_stock = available_stock - 1
+        WHERE id = #{ticketId}
+          AND available_stock &gt;= 1
+          AND deleted = 0
+    </update>
+
+    <update id="increaseStock">
+        UPDATE ticket_type
+        SET available_stock = available_stock + 1
+        WHERE id = #{ticketId}
+          AND available_stock &lt; total_stock
+          AND deleted = 0
+    </update>
+
+    <update id="increaseBooked">
+        UPDATE event_session
+        SET booked  = booked + 1,
+            version = version + 1
+        WHERE id = #{sessionId}
+          AND booked &lt; capacity
+          AND status = 'OPEN'
+          AND deleted = 0
+    </update>
+
+    <update id="decreaseBooked">
+        UPDATE event_session
+        SET booked  = booked - 1,
+            version = version + 1
+        WHERE id = #{sessionId}
+          AND booked &gt; 0
+          AND deleted = 0
+    </update>
+
+    <!-- ===================== 状态流转 ===================== -->
+
+    <!-- M8 核验的条件更新（文档 11.4.2）：WHERE status = 'REGISTERED' 是并发防线的核心，
+         两个检票口同时扫同一张票，只有一个请求能影响 1 行。
+         version + 1 是为了让「谁改的」在乐观锁轨迹上留痕，不是为了控制并发。 -->
+    <update id="markCheckedIn">
+        UPDATE registration
+        SET status        = 'CHECKED_IN',
+            check_in_time = #{checkInTime},
+            version       = version + 1
+        WHERE id = #{id}
+          AND status = 'REGISTERED'
+          AND deleted = 0
+    </update>
+
+    <!-- M7 退款的条件更新（文档 10.4.5）：WHERE status = 'REGISTERED' 挡住「已签到的票被退款」
+         与「退款并发两次」；cancelled_at 记的是退票时间，不是报名取消时间（两者语义不同，
+         但共用同一列，前端只用来展示「这张票何时失效」） -->
+    <update id="markRefunded">
+        UPDATE registration
+        SET status       = 'REFUNDED',
+            cancelled_at = #{cancelledAt},
+            version      = version + 1
+        WHERE id = #{id}
+          AND status = 'REGISTERED'
+          AND deleted = 0
+    </update>
+
+    <!-- 用户主动取消（文档 9.6）：与退款的区别只在目标状态。
+         user_id 条件按需拼接：本人取消必须带（越权尝试影响 0 行），ADMIN 代取消传 null 不带。
+         不用 DELETE：registration 保留为 CANCELLED，active_session 生成列自动变 NULL，
+         唯一键随之释放，用户可在同一场次重新报名（新 id、新票码） -->
+    <update id="markCancelled">
+        UPDATE registration
+        SET status       = 'CANCELLED',
+            cancelled_at = #{cancelledAt},
+            version      = version + 1
+        WHERE id = #{id}
+          AND status = 'REGISTERED'
+          AND deleted = 0
+        <if test="userId != null">
+            AND user_id = #{userId}
+        </if>
+    </update>
+
+    <!-- ===================== 活动报名名单（文档 9.4.7） ===================== -->
+
+    <select id="selectEventOrganizerId" resultType="java.lang.Long">
+        SELECT organizer_id
+        FROM event_info
+        WHERE id = #{eventId}
+          AND deleted = 0
+    </select>
+
+    <!-- 名单过滤条件：列表与计数共用，改一处两边同步。
+         keyword 固定匹配「单号 / 票码 / 姓名」三项（现场点名手上只有这三样），
+         不匹配学号：名单里的学号是脱敏的，用它搜等于让前端拿脱敏串去撞真值 -->
+    <sql id="Event_Filter">
+        WHERE r.event_id = #{eventId}
+          AND r.deleted = 0
+        <if test="sessionId != null">
+            AND r.session_id = #{sessionId}
+        </if>
+        <if test="status != null and status != ''">
+            AND r.status = #{status}
+        </if>
+        <if test="keyword != null and keyword != ''">
+            AND (r.registration_no LIKE CONCAT('%', #{keyword}, '%')
+                 OR r.ticket_code LIKE CONCAT('%', #{keyword}, '%')
+                 OR u.real_name LIKE CONCAT('%', #{keyword}, '%'))
+        </if>
+    </sql>
+
+    <!-- 名单带出全名与学号：脱敏在 Service 做，因为「谁能看全名」是权限问题，
+         不该交给 SQL 或前端决定。event_session / ticket_type 用 INNER JOIN：
+         场次或票种被删后，这条报名在现场已经无法核对，出现在名单里只会造成困惑 -->
+    <select id="selectEventPage" resultType="com.campus.event.module.registration.dto.EventRegistrationRow">
+        SELECT r.id,
+               r.registration_no,
+               r.ticket_code,
+               r.user_id,
+               r.session_id,
+               r.status,
+               r.check_in_time,
+               r.created_at,
+               u.real_name,
+               u.student_no,
+               s.title AS session_title,
+               s.start_time,
+               t.name  AS ticket_type_name
+        FROM registration r
+                 JOIN event_info e ON e.id = r.event_id AND e.deleted = 0
+                 JOIN event_session s ON s.id = r.session_id AND s.deleted = 0
+                 JOIN ticket_type t ON t.id = r.ticket_id AND t.deleted = 0
+                 LEFT JOIN sys_user u ON u.id = r.user_id AND u.deleted = 0
+        <include refid="Event_Filter"/>
+        <!-- 报名时间倒序：组织者最常看「刚报的几个人」 -->
+        ORDER BY r.created_at DESC, r.id DESC
+        LIMIT #{size} OFFSET #{offset}
+    </select>
+
+    <select id="countEvent" resultType="long">
+        SELECT COUNT(1)
+        FROM registration r
+                 JOIN event_info e ON e.id = r.event_id AND e.deleted = 0
+                 JOIN event_session s ON s.id = r.session_id AND s.deleted = 0
+                 JOIN ticket_type t ON t.id = r.ticket_id AND t.deleted = 0
+                 LEFT JOIN sys_user u ON u.id = r.user_id AND u.deleted = 0
+        <include refid="Event_Filter"/>
+    </select>
+
+    <!-- ===================== 单票核验记录 ===================== -->
+
+    <!-- check_in_record 属于 M8，这里只读联查（M8 已依赖 M6，反向调 Service 会循环依赖）。
+         按 ticket_code 查而不是 registration_id：M8 把失败记录的 registration_id 置 NULL
+         以避开 uk_checkin_registration，按 registration_id 查就只剩成功那一条，
+         「这张票被扫了几次」这个最有用的问题反而答不出来 -->
+    <select id="selectCheckinRecords" resultType="com.campus.event.module.registration.dto.CheckinRecordBriefRow">
+        SELECT c.id,
+               c.result,
+               c.message,
+               c.ticket_code,
+               c.created_at,
+               u.real_name AS checker_name
+        FROM check_in_record c
+                 LEFT JOIN sys_user u ON u.id = c.checker_id AND u.deleted = 0
+        WHERE c.ticket_code = #{ticketCode}
+        ORDER BY c.created_at DESC, c.id DESC
+    </select>
+
+    <!-- 付费票取消时把订单 id 带回去（文档 9.4.6 的 data.orderId）：
+         只读联查 ticket_order，M6 不写这张表。逻辑删除不过滤——订单被逻辑删除后
+         报名还在，用户仍需要知道「该去退票」而不是「什么都不给」 -->
+    <select id="selectOrderIdByRegistration" resultType="java.lang.Long">
+        SELECT id
+        FROM ticket_order
+        WHERE registration_id = #{registrationId}
+        ORDER BY id DESC
+        LIMIT 1
+    </select>
+
+</mapper>

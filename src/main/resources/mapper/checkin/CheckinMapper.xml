@@ -1,0 +1,220 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.campus.event.module.checkin.mapper.CheckinMapper">
+
+    <!-- ===================== 扫码判定用的一次性取数 =====================
+         判定五步（文档 11.4.2）全部依赖这一次查询的结果：
+         码 → 状态 → 场次 → 时间窗 → 是否已签。
+         若拆成五次单表查询，两次查询之间就多出一个并发窗口，
+         「两个检票口同时扫同一张票」的判定会变得不可推理。 -->
+    <sql id="Ticket_Columns">
+        r.id AS registration_id,
+        r.registration_no,
+        r.ticket_code,
+        r.status,
+        r.check_in_time,
+        r.event_id,
+        r.session_id,
+        r.ticket_id,
+        u.real_name AS holder_name,
+        t.name AS ticket_type_name,
+        s.title AS session_title,
+        s.start_time,
+        s.end_time,
+        e.organizer_id
+    </sql>
+
+    <!-- 三张 JOIN 表都要求 deleted = 0：活动/场次/票种被删后，票码就该失效，
+         这里让行查不出来，Service 会按 INVALID 处理并留一条可追溯的记录。 -->
+    <sql id="Ticket_From">
+        FROM registration r
+        JOIN event_info e ON e.id = r.event_id AND e.deleted = 0
+        JOIN event_session s ON s.id = r.session_id AND s.deleted = 0
+        JOIN ticket_type t ON t.id = r.ticket_id AND t.deleted = 0
+        LEFT JOIN sys_user u ON u.id = r.user_id AND u.deleted = 0
+    </sql>
+
+    <select id="selectByTicketCode" resultType="com.campus.event.module.checkin.dto.CheckinTicketRow">
+        SELECT
+        <include refid="Ticket_Columns"/>
+        <include refid="Ticket_From"/>
+        WHERE r.ticket_code = #{ticketCode}
+          AND r.deleted = 0
+    </select>
+
+    <select id="selectByRegistrationId" resultType="com.campus.event.module.checkin.dto.CheckinTicketRow">
+        SELECT
+        <include refid="Ticket_Columns"/>
+        <include refid="Ticket_From"/>
+        WHERE r.id = #{registrationId}
+          AND r.deleted = 0
+    </select>
+
+    <select id="selectFirstSuccessTime" resultType="java.time.LocalDateTime">
+        SELECT MIN(created_at)
+        FROM check_in_record
+        WHERE registration_id = #{registrationId}
+          AND result = 'SUCCESS'
+    </select>
+
+    <!-- 成功记录的 registration_id 占唯一键；失败记录必须传 NULL，
+         否则同一张票第二次扫描会撞 uk_checkin_registration，反而记不下「扫了几次」 -->
+    <insert id="insertRecord" parameterType="com.campus.event.module.checkin.entity.CheckInRecord"
+            useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO check_in_record (ticket_code, registration_id, session_id, checker_id,
+                                     result, message, device_info)
+        VALUES (#{ticketCode}, #{registrationId}, #{sessionId}, #{checkerId},
+                #{result}, #{message}, #{deviceInfo})
+    </insert>
+
+    <!-- ===================== 核验记录分页 =====================
+         失败记录的 registration_id 是 NULL，所以持票人只能用 LEFT JOIN 取，
+         用 INNER JOIN 会让「失败记录」从列表里整体消失——那正是最需要查的部分。 -->
+    <sql id="Record_Columns">
+        c.id, c.ticket_code, c.registration_id, c.session_id, c.checker_id,
+        c.result, c.message, c.device_info, c.created_at,
+        s.title AS session_title,
+        e.id AS event_id,
+        e.title AS event_title,
+        u.real_name AS checker_name,
+        holder.real_name AS holder_name
+    </sql>
+
+    <sql id="Record_From">
+        FROM check_in_record c
+        LEFT JOIN event_session s ON s.id = c.session_id
+        LEFT JOIN event_info e ON e.id = s.event_id
+        LEFT JOIN sys_user u ON u.id = c.checker_id
+        LEFT JOIN registration r ON r.id = c.registration_id
+        LEFT JOIN sys_user holder ON holder.id = r.user_id
+    </sql>
+
+    <!-- 列表与计数共用，杜绝 total 与 records 对不上 -->
+    <sql id="Record_Filter">
+        <where>
+            <if test="eventId != null">
+                AND e.id = #{eventId}
+            </if>
+            <if test="sessionId != null">
+                AND c.session_id = #{sessionId}
+            </if>
+            <if test="result != null and result != ''">
+                AND c.result = #{result}
+            </if>
+            <!-- organizerId 非空 = 调用方是 ORGANIZER：只能在 SQL 里强制收窄到自己组织的活动，
+                 不能靠前端传 eventId 来「自觉」限定范围 -->
+            <if test="organizerId != null">
+                AND e.organizer_id = #{organizerId}
+            </if>
+        </where>
+    </sql>
+
+    <select id="selectRecordPage" resultType="com.campus.event.module.checkin.dto.CheckinRecordRow">
+        SELECT
+        <include refid="Record_Columns"/>
+        <include refid="Record_From"/>
+        <include refid="Record_Filter"/>
+        ORDER BY c.created_at DESC, c.id DESC
+        LIMIT #{size} OFFSET #{offset}
+    </select>
+
+    <select id="countRecords" resultType="long">
+        SELECT COUNT(1)
+        <include refid="Record_From"/>
+        <include refid="Record_Filter"/>
+    </select>
+
+    <!-- ===================== 到场统计（全部 SQL 聚合） =====================
+         口径（文档 13.6）：
+           报名数 = REGISTERED + CHECKED_IN；签到数 = CHECKED_IN；
+           取消/退票单独成列，不进入到场率分母。
+         event_info LEFT JOIN registration：报名为 0 的活动也要出一行全 0，
+         INNER JOIN 会让「刚发布还没人报名」的活动查不到标题。 -->
+    <select id="selectEventStat" resultType="com.campus.event.module.checkin.dto.EventStatRow">
+        SELECT e.id,
+               e.title,
+               e.organizer_id,
+               SUM(CASE WHEN r.status IN ('REGISTERED', 'CHECKED_IN') THEN 1 ELSE 0 END) AS registration_count,
+               SUM(CASE WHEN r.status = 'CHECKED_IN' THEN 1 ELSE 0 END)                      AS check_in_count,
+               SUM(CASE WHEN r.status = 'CANCELLED' THEN 1 ELSE 0 END)                       AS cancelled_count,
+               SUM(CASE WHEN r.status = 'REFUNDED' THEN 1 ELSE 0 END)                        AS refunded_count
+        FROM event_info e
+                 LEFT JOIN registration r ON r.event_id = e.id AND r.deleted = 0
+        WHERE e.id = #{eventId}
+          AND e.deleted = 0
+        GROUP BY e.id, e.title, e.organizer_id
+    </select>
+
+    <select id="selectSessionStats" resultType="com.campus.event.module.checkin.dto.SessionStatRow">
+        SELECT s.id AS session_id,
+               s.title,
+               s.capacity,
+               s.booked,
+               SUM(CASE WHEN r.status IN ('REGISTERED', 'CHECKED_IN') THEN 1 ELSE 0 END) AS registration_count,
+               SUM(CASE WHEN r.status = 'CHECKED_IN' THEN 1 ELSE 0 END)                      AS check_in_count
+        FROM event_session s
+                 LEFT JOIN registration r ON r.session_id = s.id AND r.deleted = 0
+        WHERE s.event_id = #{eventId}
+          AND s.deleted = 0
+        GROUP BY s.id, s.title, s.capacity, s.booked, s.start_time
+        ORDER BY s.start_time ASC, s.id ASC
+    </select>
+
+    <select id="selectTicketTypeStats" resultType="com.campus.event.module.checkin.dto.TicketTypeStatRow">
+        SELECT t.id AS ticket_type_id,
+               t.name,
+               SUM(CASE WHEN r.status IN ('REGISTERED', 'CHECKED_IN') THEN 1 ELSE 0 END) AS registration_count,
+               SUM(CASE WHEN r.status = 'CHECKED_IN' THEN 1 ELSE 0 END)                      AS check_in_count
+        FROM ticket_type t
+                 LEFT JOIN registration r ON r.ticket_id = t.id AND r.deleted = 0
+        WHERE t.event_id = #{eventId}
+          AND t.deleted = 0
+        GROUP BY t.id, t.name
+        ORDER BY t.id ASC
+    </select>
+
+    <select id="selectEventIdBySession" resultType="java.lang.Long">
+        SELECT event_id
+        FROM event_session
+        WHERE id = #{sessionId}
+          AND deleted = 0
+    </select>
+
+    <select id="selectSessionOrganizerId" resultType="java.lang.Long">
+        SELECT e.organizer_id
+        FROM event_session s
+                 JOIN event_info e ON e.id = s.event_id AND e.deleted = 0
+        WHERE s.id = #{sessionId}
+          AND s.deleted = 0
+    </select>
+
+    <!-- 导出不加状态过滤：现场按名单点名必须看到全量（取消/退票的人只是签到时间为空） -->
+    <select id="selectExportRows" resultType="com.campus.event.module.checkin.dto.CheckinExportRow">
+        SELECT r.registration_no,
+               r.ticket_code,
+               u.real_name,
+               u.student_no,
+               s.title AS session_title,
+               t.name  AS ticket_type_name,
+               r.amount,
+               r.status,
+               r.created_at,
+               r.check_in_time
+        FROM registration r
+                 JOIN event_session s ON s.id = r.session_id AND s.deleted = 0
+                 JOIN ticket_type t ON t.id = r.ticket_id AND t.deleted = 0
+                 LEFT JOIN sys_user u ON u.id = r.user_id AND u.deleted = 0
+        WHERE r.event_id = #{eventId}
+          AND r.deleted = 0
+        ORDER BY s.start_time ASC, r.id ASC
+    </select>
+
+    <!-- audit_log 是横切表（不归属任何业务模块），手动补签必须留痕，
+         否则「谁给谁补的签」无从查证（文档 13.4.3 的 action 规范：CHECKIN_MANUAL） -->
+    <insert id="insertAuditLog">
+        INSERT INTO audit_log (operator_id, action, target_type, target_id, detail)
+        VALUES (#{operatorId}, #{action}, #{targetType}, #{targetId}, #{detail})
+    </insert>
+
+</mapper>

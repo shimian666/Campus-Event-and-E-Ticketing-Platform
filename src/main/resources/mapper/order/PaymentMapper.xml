@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.campus.event.module.order.mapper.PaymentMapper">
+
+    <sql id="Pay_Columns">
+        id, order_id, payment_no, idempotency_key, amount, channel, status, fail_reason, paid_at, created_at
+    </sql>
+
+    <!-- 生成列 active_order 绝不出现在 INSERT 列里；撞 uk_pay_idem / uk_pay_active_order 时
+         由调用方翻译成「重复回调」，不要在这里 catch -->
+    <insert id="insertPayment" parameterType="com.campus.event.module.order.entity.PaymentRecord"
+            useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO payment_record (order_id, payment_no, idempotency_key, amount, channel, status, fail_reason, paid_at)
+        VALUES (#{orderId}, #{paymentNo}, #{idempotencyKey}, #{amount}, #{channel}, #{status}, #{failReason}, #{paidAt})
+    </insert>
+
+    <!-- 详情页按时间线展示：失败记录也在其中，否则「为什么我付了三次」解释不清 -->
+    <select id="selectByOrderId" resultType="com.campus.event.module.order.dto.PaymentRow">
+        SELECT
+        <include refid="Pay_Columns"/>
+        FROM payment_record
+        WHERE order_id = #{orderId}
+        ORDER BY created_at ASC, id ASC
+    </select>
+
+    <select id="selectByIdempotencyKey" resultType="com.campus.event.module.order.dto.PaymentRow">
+        SELECT
+        <include refid="Pay_Columns"/>
+        FROM payment_record
+        WHERE idempotency_key = #{idempotencyKey}
+    </select>
+
+    <select id="selectByPaymentNo" resultType="com.campus.event.module.order.dto.PaymentRow">
+        SELECT
+        <include refid="Pay_Columns"/>
+        FROM payment_record
+        WHERE payment_no = #{paymentNo}
+    </select>
+
+    <!-- 只在 PENDING 上改成 SUCCESS：重复确认（回调重投）影响 0 行，
+         调用方据此返回 duplicated=true 而不是报错。
+         改成 SUCCESS 的瞬间 active_order 变 order_id，撞 uk_pay_active_order 时
+         数据库直接拒绝——「一单一成功」不靠应用层判断。 -->
+    <update id="markSuccess">
+        UPDATE payment_record
+        SET status  = 'SUCCESS',
+            paid_at = #{paidAt}
+        WHERE id = #{id}
+          AND status = 'PENDING'
+    </update>
+
+    <update id="markFailed">
+        UPDATE payment_record
+        SET status      = 'FAILED',
+            fail_reason = #{failReason}
+        WHERE id = #{id}
+          AND status = 'PENDING'
+    </update>
+
+    <!-- 退款是把 SUCCESS 改成 REFUNDED，不是新插一条：
+         active_order 在 SUCCESS/REFUNDED 两种状态下都占 order_id，
+         新插一条 REFUNDED 会直接撞 uk_pay_active_order（文档 10.4.5） -->
+    <update id="markRefunded">
+        UPDATE payment_record
+        SET status = 'REFUNDED'
+        WHERE order_id = #{orderId}
+          AND status = 'SUCCESS'
+    </update>
+
+    <select id="countRefunded" resultType="long">
+        SELECT COUNT(1)
+        FROM payment_record
+        WHERE order_id = #{orderId}
+          AND status = 'REFUNDED'
+    </select>
+
+</mapper>

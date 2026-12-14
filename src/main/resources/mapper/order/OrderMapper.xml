@@ -1,0 +1,246 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.campus.event.module.order.mapper.OrderMapper">
+
+    <!-- ===================== 公共片段 =====================
+         显式列名、显式别名：order 与 registration 都有 status，
+         联表时不加别名会让「订单状态」被「报名状态」顶掉，而且这种 bug 不会报错。 -->
+    <sql id="Row_Columns">
+        o.id,
+        o.order_no,
+        o.user_id,
+        o.event_id,
+        o.session_id,
+        o.registration_id,
+        o.amount,
+        o.status,
+        o.pay_channel,
+        o.pay_time,
+        o.expire_time,
+        o.created_at,
+        e.title      AS event_title,
+        e.cover_url,
+        e.organizer_id,
+        s.title      AS session_title,
+        s.venue_name,
+        s.start_time,
+        s.end_time,
+        oi.ticket_id AS ticket_type_id,
+        oi.ticket_name AS ticket_type_name,
+        oi.unit_price,
+        t.refundable,
+        r.status     AS registration_status,
+        r.ticket_code
+    </sql>
+
+    <!-- 全部 LEFT JOIN，理由：未支付订单没有 registration（registration_id 为 NULL），
+         用 INNER JOIN 会让「待支付订单」从列表里整体消失——那正是用户最想看到的那些。
+         ticket_type 走 deleted 不过滤：票种被删也要能显示历史订单的成交快照。 -->
+    <sql id="Row_From">
+        FROM ticket_order o
+        LEFT JOIN event_info e ON e.id = o.event_id AND e.deleted = 0
+        LEFT JOIN event_session s ON s.id = o.session_id AND s.deleted = 0
+        LEFT JOIN order_item oi ON oi.order_id = o.id
+        LEFT JOIN ticket_type t ON t.id = oi.ticket_id
+        LEFT JOIN registration r ON r.id = o.registration_id
+    </sql>
+
+    <sql id="My_Filter">
+        WHERE o.user_id = #{userId}
+          AND o.deleted = 0
+        <if test="status != null and status != ''">
+            AND o.status = #{status}
+        </if>
+    </sql>
+
+    <!-- ===================== 下单前置校验 =====================
+         一次 JOIN 取全（票种 + 场次 + 活动）：分三次查会出现「票种校验通过、活动已被下架」
+         这种自相矛盾的中间态，而且多两次往返。 -->
+    <select id="selectSaleInfo" resultType="com.campus.event.module.order.dto.TicketSaleRow">
+        SELECT t.id            AS ticket_type_id,
+               t.event_id,
+               t.session_id,
+               t.name          AS ticket_name,
+               t.type          AS ticket_type,
+               t.price,
+               t.total_stock,
+               t.available_stock,
+               t.sale_start,
+               t.sale_end,
+               t.status        AS ticket_status,
+               t.refundable,
+               s.status        AS session_status,
+               s.title         AS session_title,
+               s.start_time,
+               s.end_time,
+               s.capacity,
+               s.booked,
+               e.status        AS event_status,
+               e.title         AS event_title,
+               e.organizer_id
+        FROM ticket_type t
+                 JOIN event_session s ON s.id = t.session_id AND s.deleted = 0
+                 JOIN event_info e ON e.id = t.event_id AND e.deleted = 0
+        WHERE t.id = #{ticketTypeId}
+          AND t.deleted = 0
+    </select>
+
+    <!-- 进行中的订单（与 uk_order_user_active_session 同口径）。
+         LIMIT 1 而不是查全部：同一用户同一场次最多一笔，多查也只是一笔。 -->
+    <select id="selectActiveOrder" resultType="com.campus.event.module.order.dto.OrderRow">
+        SELECT o.id, o.order_no, o.session_id, o.status, o.expire_time, o.amount, o.created_at
+        FROM ticket_order o
+        WHERE o.user_id = #{userId}
+          AND o.session_id = #{sessionId}
+          AND o.status IN ('PENDING', 'PAID')
+          AND o.deleted = 0
+        ORDER BY o.id DESC
+        LIMIT 1
+    </select>
+
+    <select id="selectRowById" resultType="com.campus.event.module.order.dto.OrderRow">
+        SELECT
+        <include refid="Row_Columns"/>
+        <include refid="Row_From"/>
+        WHERE o.id = #{id}
+          AND o.deleted = 0
+    </select>
+
+    <!-- 回调按订单号定位：走 uk_order_no，唯一索引命中即一行 -->
+    <select id="selectRowByNo" resultType="com.campus.event.module.order.dto.OrderRow">
+        SELECT
+        <include refid="Row_Columns"/>
+        <include refid="Row_From"/>
+        WHERE o.order_no = #{orderNo}
+          AND o.deleted = 0
+    </select>
+
+    <select id="selectMyPage" resultType="com.campus.event.module.order.dto.OrderRow">
+        SELECT
+        <include refid="Row_Columns"/>
+        <include refid="Row_From"/>
+        <include refid="My_Filter"/>
+        <!-- 下单先后在「我的订单」里没有意义，用户找的是「哪场活动」，
+             所以按场次开始时间倒序（最近要去的排最前），再用 id 兜稳定排序 -->
+        ORDER BY s.start_time DESC, o.id DESC
+        LIMIT #{size} OFFSET #{offset}
+    </select>
+
+    <select id="countMy" resultType="long">
+        SELECT COUNT(1)
+        <include refid="Row_From"/>
+        <include refid="My_Filter"/>
+    </select>
+
+    <select id="selectItems" resultType="com.campus.event.module.order.dto.OrderItemRow">
+        SELECT id, ticket_id, ticket_name, quantity, unit_price, subtotal
+        FROM order_item
+        WHERE order_id = #{orderId}
+        ORDER BY id ASC
+    </select>
+
+    <!-- 生成列 active_session 绝不出现在 INSERT 列里：MySQL 会直接报
+         "The value specified for generated column ... is not allowed" -->
+    <insert id="insertOrder" parameterType="com.campus.event.module.order.entity.TicketOrder"
+            useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO ticket_order (order_no, user_id, event_id, session_id, amount, status, expire_time)
+        VALUES (#{orderNo}, #{userId}, #{eventId}, #{sessionId}, #{amount}, #{status}, #{expireTime})
+    </insert>
+
+    <!-- 明细是成交快照：ticket_name 与 unit_price 落库时就固定了，之后票种改名改价都不影响 -->
+    <insert id="insertItem" parameterType="com.campus.event.module.order.entity.OrderItem"
+            useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO order_item (order_id, ticket_id, ticket_name, quantity, unit_price, subtotal)
+        VALUES (#{orderId}, #{ticketId}, #{ticketName}, #{quantity}, #{unitPrice}, #{subtotal})
+    </insert>
+
+    <!-- ===================== 状态流转（全部条件更新） ===================== -->
+
+    <!-- 支付成功（文档 10.4.2）：条件更新失败 = 并发重复支付，调用方必须抛异常回滚整笔事务，
+         否则会留下「报名插了但订单还是 PENDING」的脏数据 -->
+    <update id="markPaid">
+        UPDATE ticket_order
+        SET status          = 'PAID',
+            pay_channel     = #{payChannel},
+            pay_time        = #{payTime},
+            registration_id = #{registrationId}
+        WHERE id = #{id}
+          AND status = 'PENDING'
+          AND deleted = 0
+    </update>
+
+    <!-- 取消 / 超时关单 / 退款第一步共用：WHERE status = 上一状态 是并发防线的核心 -->
+    <update id="updateStatus">
+        UPDATE ticket_order
+        SET status = #{toStatus}
+        WHERE id = #{id}
+          AND status = #{fromStatus}
+          AND deleted = 0
+    </update>
+
+    <!-- ===================== 库存与名额（原子语句） =====================
+         四个语句的共同点：把「判断」和「改值」压在同一条 UPDATE 里。
+         先 SELECT 判断再 UPDATE 的写法，在「两个用户抢最后一张票」时两个人都会判断成功。
+         影响行数 0 就是业务结论（售罄 / 名额满 / 回补越界），不是异常。 -->
+    <update id="decreaseStock">
+        UPDATE ticket_type
+        SET available_stock = available_stock - 1
+        WHERE id = #{ticketId}
+          AND available_stock &gt;= 1
+          AND deleted = 0
+    </update>
+
+    <update id="increaseStock">
+        UPDATE ticket_type
+        SET available_stock = available_stock + 1
+        WHERE id = #{ticketId}
+          AND available_stock &lt; total_stock
+          AND deleted = 0
+    </update>
+
+    <update id="increaseBooked">
+        UPDATE event_session
+        SET booked  = booked + 1,
+            version = version + 1
+        WHERE id = #{sessionId}
+          AND booked &lt; capacity
+          AND status = 'OPEN'
+          AND deleted = 0
+    </update>
+
+    <update id="decreaseBooked">
+        UPDATE event_session
+        SET booked  = booked - 1,
+            version = version + 1
+        WHERE id = #{sessionId}
+          AND booked &gt; 0
+          AND deleted = 0
+    </update>
+
+    <!-- 超时关单扫描（文档 10.4.5）：走 idx_order_status_expire，
+         按 expire_time 升序让「最早该关的」先处理；limit 防止某次异常堆积后一次锁太多行 -->
+    <select id="selectExpired" resultType="com.campus.event.module.order.dto.ExpiredOrderRow">
+        SELECT o.id,
+               o.order_no,
+               o.user_id,
+               o.event_id,
+               o.session_id,
+               oi.ticket_id AS ticket_type_id,
+               o.expire_time
+        FROM ticket_order o
+                 LEFT JOIN order_item oi ON oi.order_id = o.id
+        WHERE o.status = 'PENDING'
+          AND o.expire_time IS NOT NULL
+          AND o.expire_time &lt; #{now}
+          AND o.deleted = 0
+        ORDER BY o.expire_time ASC, o.id ASC
+        LIMIT #{limit}
+    </select>
+
+    <insert id="insertAuditLog">
+        INSERT INTO audit_log (operator_id, action, target_type, target_id, detail)
+        VALUES (#{operatorId}, #{action}, #{targetType}, #{targetId}, #{detail})
+    </insert>
+
+</mapper>
