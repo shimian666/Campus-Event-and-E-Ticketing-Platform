@@ -39,12 +39,20 @@ public class TokenInterceptor implements HandlerInterceptor {
     private static final List<String> ANONYMOUS_PATHS = List.of("/api/auth/register", "/api/auth/login");
 
     /**
-     * 匿名可读：只有活动列表与详情（文档 6.2）。
+     * 匿名可读：活动列表与详情、活动下的场次列表（文档 6.2、7.3）。
      *
      * <p>场地不在其中：文档 5.3 明确列表与详情都要求登录，可用性预检还限 ORGANIZER / ADMIN。
      * 若把 /api/venues 放进来，预检接口会因为「公开读直接放行」而跳过 @RequireRole。
      */
     private static final List<String> OPEN_READ_PREFIXES = List.of("/api/events");
+
+    /**
+     * 场次详情匿名可读（文档 7.3 第 27 条「匿名（公开活动）」），但同前缀下的余量查询
+     * 明确要求登录，所以按后缀排除，而不是整段前缀放行——整段放行会让
+     * /api/sessions/{id}/availability 在未登录时也返回数据。
+     */
+    private static final String SESSION_PREFIX = "/api/sessions";
+    private static final String AVAILABILITY_SUFFIX = "/availability";
 
     private final JwtService jwtService;
 
@@ -103,6 +111,9 @@ public class TokenInterceptor implements HandlerInterceptor {
             return false;
         }
         String path = request.getRequestURI();
+        if (path.startsWith(SESSION_PREFIX)) {
+            return !path.endsWith(AVAILABILITY_SUFFIX);
+        }
         return OPEN_READ_PREFIXES.stream().anyMatch(path::startsWith);
     }
 

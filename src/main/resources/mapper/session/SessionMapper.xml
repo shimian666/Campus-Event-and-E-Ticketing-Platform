@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.campus.event.module.session.mapper.SessionMapper">
+
+    <!--
+      冲突检测（文档 7.4.2）。两个半开区间 [s1, e1) 与 [s2, e2) 重叠的判定是 s1 < e2 AND s2 < e1，
+      不能写成 DATE(start_time) = DATE(? )：跨天场次判不出来，索引也会失效。
+      「未结束」口径与 M2 的预检（VenueMapper.selectConflicts）逐字一致：
+      deleted = 0 AND status <> 'FINISHED'，未加 end_time > NOW() —— 修改历史场次时也要能判出重叠。
+    -->
+    <select id="selectConflicts" resultType="com.campus.event.module.venue.vo.VenueConflictVO">
+        SELECT s.id         AS session_id,
+               e.title      AS event_title,
+               s.title      AS title,
+               s.start_time AS start_time,
+               s.end_time   AS end_time
+          FROM event_session s
+          JOIN event_info e ON e.id = s.event_id AND e.deleted = 0
+         WHERE s.venue_id = #{venueId}
+           AND s.deleted = 0
+           AND s.status &lt;&gt; 'FINISHED'
+           AND s.start_time &lt; #{endTime}
+           AND s.end_time &gt; #{startTime}
+        <if test="excludeSessionId != null">
+           AND s.id &lt;&gt; #{excludeSessionId}
+        </if>
+         ORDER BY s.start_time
+    </select>
+
+    <!-- 容量下限：容量不能小于已分配票量（文档 7.4.3）。含已下架票种，它们的库存仍然占着名额。 -->
+    <select id="sumTicketStock" resultType="int">
+        SELECT COALESCE(SUM(total_stock), 0)
+          FROM ticket_type
+         WHERE session_id = #{sessionId}
+           AND deleted = 0
+    </select>
+
+    <select id="selectTicketStocks" resultType="com.campus.event.module.session.vo.TicketStockVO">
+        SELECT id,
+               name,
+               type,
+               price,
+               total_stock,
+               available_stock,
+               sale_start,
+               sale_end,
+               refundable,
+               status
+          FROM ticket_type
+         WHERE session_id = #{sessionId}
+           AND deleted = 0
+         ORDER BY id
+    </select>
+
+    <!--
+      修改场次。两个条件更新保证并发安全：
+        1) booked <= #{capacity}：期间有人报名把 booked 顶到新容量之上时更新 0 行；
+        2) timeOrVenueChanged 时附加 booked = 0：有人报名后不允许再改时间与场地，票会失效。
+      version + 1 不参与判定（文档 7.6 允许纯条件更新），只作为「这一行被改过」的痕迹。
+    -->
+    <update id="updateSession">
+        UPDATE event_session
+           SET title      = #{title},
+               venue_id   = #{venueId},
+               venue_name = #{venueName},
+               start_time = #{startTime},
+               end_time   = #{endTime},
+               capacity   = #{capacity},
+               status     = #{status},
+               version    = version + 1,
+               updated_at = NOW()
+         WHERE id = #{id}
+           AND deleted = 0
+           AND booked &lt;= #{capacity}
+        <if test="timeOrVenueChanged">
+           AND booked = 0
+        </if>
+    </update>
+
+    <update id="updateStatus">
+        UPDATE event_session
+           SET status     = #{status},
+               updated_at = NOW()
+         WHERE id = #{id}
+           AND deleted = 0
+           AND status &lt;&gt; 'FINISHED'
+    </update>
+
+    <update id="logicDelete">
+        UPDATE event_session
+           SET deleted = 1, updated_at = NOW()
+         WHERE id = #{id}
+           AND deleted = 0
+           AND booked = 0
+    </update>
+
+    <!--
+      活动主场地回填：只在活动还没有 venue_name 时写，已有值不动——
+      一个活动可能先建了不同场地的多个场次，谁先建谁代表主场地，后建的不覆盖。
+    -->
+    <update id="backfillEventVenueName">
+        UPDATE event_info
+           SET venue_name = #{venueName}
+         WHERE id = #{eventId}
+           AND deleted = 0
+           AND (venue_name IS NULL OR venue_name = '')
+    </update>
+
+</mapper>
