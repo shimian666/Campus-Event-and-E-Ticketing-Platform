@@ -44,6 +44,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -75,6 +76,9 @@ public class AgentChatServiceImpl implements AgentChatService {
 
     /** 留痕里工具链的字符上限，与 ai_chat_log.tool_calls 的 VARCHAR(1000) 一致 */
     private static final int TOOL_CALLS_MAX = 1000;
+
+    /** 与 application.yaml 里 api-key 的缺省值一致：等于它说明没配 DEEPSEEK_API_KEY */
+    private static final String API_KEY_PLACEHOLDER = "sk-not-configured";
 
     /** 历史回看条数上限，超出部分不返回（前端只需要最近一段对话） */
     private static final int HISTORY_MAX_TURNS = 100;
@@ -110,11 +114,15 @@ public class AgentChatServiceImpl implements AgentChatService {
                                 MyRegistrationsTool myRegistrationsTool,
                                 CreateRegistrationTool createRegistrationTool,
                                 CancelRegistrationTool cancelRegistrationTool,
-                                @Value("classpath:prompt/system-prompt.md") Resource systemPromptResource) {
+                                @Value("classpath:prompt/system-prompt.md") Resource systemPromptResource,
+                                @Value("${spring.ai.deepseek.api-key:}") String apiKey) {
         ChatClient.Builder builder = chatClientBuilder.getIfAvailable();
-        // 没有 DEEPSEEK_API_KEY 时 Spring AI 不会装配 ChatModel，这里允许为空：
-        // 应用照常启动，只有 /api/agent/chat 返回 80001，不会连带其他模块不可用
-        this.chatClient = builder == null ? null : builder.build();
+        // 没配密钥时 chatClient 置空：应用照常启动，只有 /api/agent/chat 返回 80001，
+        // 其他模块不受影响（文档 14.10 的降级要求）。
+        // 判断放在这里而不是靠 builder 判空：Spring AI 2.1.0 的 DeepSeek 自动配置遇到空 api-key
+        // 会直接 Assert 失败导致整个容器起不来，所以 yaml 用占位值让它装配成功，真正的开关是本行。
+        this.chatClient = builder == null || !StringUtils.hasText(apiKey) || API_KEY_PLACEHOLDER.equals(apiKey)
+                ? null : builder.build();
         this.systemPrompt = readPrompt(systemPromptResource);
         this.toolObjects = new Object[]{searchEventsTool, eventDetailTool, availabilityTool,
                 myRegistrationsTool, createRegistrationTool, cancelRegistrationTool};

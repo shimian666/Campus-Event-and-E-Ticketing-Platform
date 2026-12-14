@@ -19,8 +19,13 @@ spring:
       max-request-size: 10MB
   ai:
     # M11 智能体（文档 14.1、18.3）。API Key 只从环境变量来，不进仓库（S2）
+    #
+    # 没配环境变量时落到占位值，而不是空串：Spring AI 2.1.0 的 DeepSeek 自动配置只按
+    # spring.ai.model.chat 判断是否装配，不看 api-key 是否为空，空串会在 deepSeekApi() 里
+    # Assert 失败，整个应用起不来。占位值不会被拿去发请求——AgentChatServiceImpl 见到它
+    # 直接把 chatClient 置空，降级为「只有 /api/agent/* 返回 80001」。
     deepseek:
-      api-key: ${DEEPSEEK_API_KEY:}
+      api-key: ${DEEPSEEK_API_KEY:sk-not-configured}
       base-url: https://api.deepseek.com
       chat:
         model: deepseek-chat
