@@ -1,5 +1,7 @@
 package com.campus.event.common.result;
 
+import com.campus.event.common.exception.ErrorCode;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Getter;
 
 /**
@@ -38,6 +40,31 @@ public class Result<T> {
         return new Result<>(code, message, data);
     }
 
+    /**
+     * 失败：码与文案都取枚举，Service 与 Controller 不再手写字符串。
+     */
+    public static <T> Result<T> fail(ErrorCode errorCode) {
+        return new Result<>(errorCode.getCode(), errorCode.getMessage(), null);
+    }
+
+    /**
+     * 失败：固定码 + 动态文案，如「该票种已售罄，当前仅剩 8 张」。
+     */
+    public static <T> Result<T> fail(ErrorCode errorCode, String message) {
+        return new Result<>(errorCode.getCode(), message, null);
+    }
+
+    /**
+     * 失败：固定码 + 动态文案 + data，用于 10001 回带字段错误列表等场景。
+     */
+    public static <T> Result<T> fail(ErrorCode errorCode, String message, T data) {
+        return new Result<>(errorCode.getCode(), message, data);
+    }
+
+    /**
+     * 供服务端判断用，不参与序列化：响应体只允许 code / message / data 三个字段（文档 3.2）。
+     */
+    @JsonIgnore
     public boolean isSuccess() {
         return code == SUCCESS_CODE;
     }

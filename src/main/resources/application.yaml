@@ -6,3 +6,19 @@ spring:
     url: "jdbc:mysql://localhost:3306/campus_event?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai"
     username: ${DB_USER:root}
     password: ${DB_PASSWORD:}
+
+mybatis-plus:
+  # 与 resources/mapper/{模块}/{Mapper}.xml 的目录约定对应
+  mapper-locations: classpath*:/mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+    # 实体里的枚举按 name() 落库、按 name() 回读，与库里 VARCHAR(24) 存的 DRAFT / PUBLISHED 等值一致
+    default-enum-type-handler: org.apache.ibatis.type.EnumTypeHandler
+  global-config:
+    banner: false
+    db-config:
+      id-type: auto
+      # 全局逻辑删除：实体里声明 deleted 字段即生效，手写 XML 仍需自行拼 deleted = 0
+      logic-delete-field: deleted
+      logic-delete-value: 1
+      logic-not-delete-value: 0
